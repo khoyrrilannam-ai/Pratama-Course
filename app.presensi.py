@@ -1,4 +1,5 @@
 import io
+import json
 import os
 import shutil
 from datetime import datetime, timedelta, timezone
@@ -7,6 +8,7 @@ import cv2
 import numpy as np
 import pandas as pd
 import streamlit as st
+from fpdf import FPDF
 from PIL import Image
 
 try:
@@ -21,6 +23,7 @@ st.set_page_config(
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 FOTO_DB_DIR = os.path.join(BASE_DIR, "Siswa Les")
+DB_META_PATH = os.path.join(FOTO_DB_DIR, "database_siswa.json")
 LOG_DIR = os.path.join(BASE_DIR, "log_presensi")
 CSV_PATH = os.path.join(LOG_DIR, "rekap_presensi.csv")
 LOGO_PATH = os.path.join(BASE_DIR, "Logo Les.jpg")
@@ -30,7 +33,7 @@ os.makedirs(LOG_DIR, exist_ok=True)
 
 JENIS_KELAS_OPSI = ["Reguler", "Private", "Door to door"]
 KOLOM_REKAP = ["Tanggal", "Jam Presensi", "Nama", "Jenis Kelas", "Status Kehadiran", "Kemiripan (%)", "Bukti Foto"]
-KOLOM_EXCEL = ["Nama", "Jam Presensi", "Jenis Kelas", "Status Kehadiran"]
+KOLOM_PDF = ["Nama", "Jam Presensi", "Jenis Kelas", "Status Kehadiran"]
 
 FACE_CASCADE = cv2.CascadeClassifier(
     cv2.data.haarcascades + "haarcascade_frontalface_default.xml"
@@ -48,14 +51,36 @@ def waktu_wib_sekarang() -> datetime:
         return datetime.now(timezone(timedelta(hours=7)))
 
 
+def normalisasi_nama_kunci(nama: str) -> str:
+    return " ".join(str(nama).replace("_", " ").strip().lower().split())
+
+
+def ekstrak_nama_dari_item(item_name: str) -> str:
+    base = os.path.splitext(item_name)[0].strip()
+    for akhiran in ("_depan", "_kiri", "_kanan", "_1", "_2", "_3"):
+        if base.lower().endswith(akhiran):
+            base = base[: -len(akhiran)].strip()
+    return " ".join(base.replace("_", " ").split()).strip()
+
+
+def muat_metadata_db() -> dict:
+    if os.path.exists(DB_META_PATH):
+        try:
+            with open(DB_META_PATH, "r", encoding="utf-8") as f:
+                data = json.load(f)
+                if isinstance(data, dict):
+                    return data
+        except Exception:
+            pass
+    return {}
+
+
+def simpan_metadata_db(meta: dict):
+    with open(DB_META_PATH, "w", encoding="utf-8") as f:
+        json.dump(meta, f, indent=2, ensure_ascii=False)
+
+
 def analisis_scan_kompleks(img_bgr: np.ndarray, ukuran=(128, 128)):
-    """
-    Analisis scan wajah secara berlapis:
-    - Deteksi wajah + mata
-    - Estimasi arah tengokan (Hadap Depan / Cenderung Kiri / Cenderung Kanan)
-    - Simetri wajah horizontal
-    - Ketajaman (Laplacian), kecerahan, kontras, dan proporsi frame
-    """
     h_orig, w_orig = img_bgr.shape[:2]
     if w_orig > 600:
         skala = 600 / w_orig
@@ -209,24 +234,14 @@ def analisis_scan_kompleks(img_bgr: np.ndarray, ukuran=(128, 128)):
     return crop, terdeteksi, cv2.cvtColor(preview_bgr, cv2.COLOR_BGR2RGB), persen_scan, detail
 
 
-def normalisasi_nama_kunci(nama: str) -> str:
-    return " ".join(nama.replace("_", " ").strip().lower().split())
-
-
-def ekstrak_nama_dari_item(item_name: str) -> str:
-    base = os.path.splitext(item_name)[0].strip()
-    for akhiran in ("_depan", "_kiri", "_kanan", "_1", "_2", "_3"):
-        if base.lower().endswith(akhiran):
-            base = base[: -len(akhiran)].strip()
-    return " ".join(base.replace("_", " ").split()).strip()
-
-
 def hapus_database_nama_sama(folder_db: str, nama_target: str) -> bool:
     kunci_target = normalisasi_nama_kunci(nama_target)
     ekstensi_valid = (".jpg", ".jpeg", ".png", ".webp")
     ada_diganti = False
 
     for entri in os.listdir(folder_db):
+        if entri == os.path.basename(DB_META_PATH):
+            continue
         penuh = os.path.join(folder_db, entri)
         if os.path.isdir(penuh):
             if normalisasi_nama_kunci(entri) == kunci_target:
@@ -239,6 +254,14 @@ def hapus_database_nama_sama(folder_db: str, nama_target: str) -> bool:
                     ada_diganti = True
                 except OSError:
                     pass
+
+    meta = muat_metadata_db()
+    keys_hapus = [k for k in meta if normalisasi_nama_kunci(k) == kunci_target]
+    if keys_hapus:
+        for k in keys_hapus:
+            del meta[k]
+        simpan_metadata_db(meta)
+        ada_diganti = True
 
     return ada_diganti
 
@@ -253,13 +276,18 @@ def reset_seluruh_database(folder_db: str):
                 os.remove(penuh)
             except OSError:
                 pass
+    simpan_metadata_db({})
 
 
 def kumpul_sampel_database(folder_db: str):
     ekstensi_valid = (".jpg", ".jpeg", ".png", ".webp")
     rekod_per_nama = {}
+    meta = muat_metadata_db()
+    meta_by_key = {normalisasi_nama_kunci(k): v for k, v in meta.items()}
 
     for entri in sorted(os.listdir(folder_db)):
+        if entri == os.path.basename(DB_META_PATH):
+            continue
         penuh = os.path.join(folder_db, entri)
         if os.path.isdir(penuh):
             nama_siswa = " ".join(entri.replace("_", " ").split()).strip()
@@ -274,12 +302,20 @@ def kumpul_sampel_database(folder_db: str):
                 continue
             rekod_per_nama.setdefault(nama_siswa, []).append(penuh)
 
-    return rekod_per_nama
+    kelas_per_nama = {}
+    for nama_siswa in rekod_per_nama:
+        info = meta_by_key.get(normalisasi_nama_kunci(nama_siswa), {})
+        kls = info.get("jenis_kelas", "Reguler")
+        if kls not in JENIS_KELAS_OPSI:
+            kls = "Reguler"
+        kelas_per_nama[nama_siswa] = kls
+
+    return rekod_per_nama, kelas_per_nama
 
 
 @st.cache_resource(show_spinner="Memuat database wajah...")
 def bangun_model_wajah(folder_db: str, _versi_db: int):
-    rekod_per_nama = kumpul_sampel_database(folder_db)
+    rekod_per_nama, kelas_per_nama = kumpul_sampel_database(folder_db)
 
     samples = []
     labels = []
@@ -320,19 +356,27 @@ def bangun_model_wajah(folder_db: str, _versi_db: int):
             label_idx += 1
 
     if not samples:
-        return None, {}, {}, {}
+        return None, {}, {}, {}, {}
 
     recognizer = cv2.face.LBPHFaceRecognizer_create(
         radius=1, neighbors=8, grid_x=8, grid_y=8
     )
     recognizer.train(samples, np.array(labels))
-    return recognizer, id_to_nama, nama_to_path, ref_vecs_per_nama
+    return recognizer, id_to_nama, nama_to_path, ref_vecs_per_nama, kelas_per_nama
 
 
-def cocokkan_wajah(img_bgr: np.ndarray, recognizer, id_to_nama: dict, nama_to_path: dict, ref_vecs_per_nama: dict):
+def cocokkan_wajah(
+    img_bgr: np.ndarray,
+    recognizer,
+    id_to_nama: dict,
+    nama_to_path: dict,
+    ref_vecs_per_nama: dict,
+    kelas_per_nama: dict
+):
     wajah_cam, terdeteksi, img_kotak_rgb, _, _ = analisis_scan_kompleks(img_bgr)
     label_id, lbph_dist = recognizer.predict(wajah_cam)
     nama_cocok = id_to_nama[label_id]
+    jenis_kelas_cocok = kelas_per_nama.get(nama_cocok, "Reguler")
 
     vec_cam = wajah_cam.astype(np.float32).flatten()
     vec_cam = vec_cam - np.mean(vec_cam)
@@ -350,6 +394,7 @@ def cocokkan_wajah(img_bgr: np.ndarray, recognizer, id_to_nama: dict, nama_to_pa
 
     return {
         "nama": nama_cocok,
+        "jenis_kelas": jenis_kelas_cocok,
         "path": nama_to_path[nama_cocok],
         "skor": skor_akhir,
         "preview_rgb": img_kotak_rgb
@@ -412,7 +457,6 @@ def bersihkan_df_rekap(df: pd.DataFrame) -> pd.DataFrame:
 
     df_clean = df.copy()
 
-    # Kompatibilitas balik jika ada file CSV lama
     if "Jam Presensi" not in df_clean.columns and "Jam" in df_clean.columns:
         df_clean["Jam Presensi"] = df_clean["Jam"]
     if "Nama" not in df_clean.columns and "Nama Siswa" in df_clean.columns:
@@ -447,47 +491,71 @@ def bersihkan_df_rekap(df: pd.DataFrame) -> pd.DataFrame:
     return df_clean[mask_valid].reset_index(drop=True)
 
 
-def nama_sheet_aman(judul: str, dipakai: set) -> str:
-    bersih = "".join(c for c in str(judul) if c not in r'[]:*?/\\').strip()
-    if not bersih:
-        bersih = "Kelas"
-    bersih = bersih[:31]
-    kandidat = bersih
-    counter = 2
-    while kandidat in dipakai:
-        suffix = f"_{counter}"
-        kandidat = f"{bersih[: 31 - len(suffix)]}{suffix}"
-        counter += 1
-    dipakai.add(kandidat)
-    return kandidat
+def teks_aman_pdf(teks: str) -> str:
+    return str(teks or "").encode("latin-1", errors="replace").decode("latin-1")
 
 
-def buat_file_excel_per_jenis_kelas(df: pd.DataFrame) -> bytes:
+def buat_file_pdf_per_jenis_kelas(df: pd.DataFrame) -> bytes:
     """
-    Membuat file Excel (.xlsx) dengan sheet terpisah berdasarkan Jenis Kelas
-    (Reguler, Private, Door to door). Kolom: Nama, Jam Presensi, Jenis Kelas, Status Kehadiran.
+    Membuat file PDF (.pdf) terpisah per Jenis Kelas (Reguler, Private, Door to door).
+    Kolom: Nama, Jam Presensi, Jenis Kelas, Status Kehadiran.
     """
     df_aman = bersihkan_df_rekap(df)
-    output = io.BytesIO()
-    sheet_terpakai = set()
+    pdf = FPDF(orientation="P", unit="mm", format="A4")
+    pdf.set_auto_page_break(auto=True, margin=12)
 
     daftar_kelas = list(JENIS_KELAS_OPSI)
     for kls in df_aman["Jenis Kelas"].unique():
         if kls and kls not in daftar_kelas:
             daftar_kelas.append(kls)
 
-    with pd.ExcelWriter(output, engine="openpyxl") as writer:
-        for kls in daftar_kelas:
-            sub_df = df_aman[df_aman["Jenis Kelas"] == kls][KOLOM_EXCEL].copy()
-            ws_name = nama_sheet_aman(kls, sheet_terpakai)
-            sub_df.to_excel(writer, index=False, sheet_name=ws_name)
-            ws = writer.sheets.get(ws_name)
-            if ws is not None:
-                for col_cells in ws.columns:
-                    lebar_maks = max(len(str(cell.value or "")) for cell in col_cells)
-                    ws.column_dimensions[col_cells[0].column_letter].width = max(lebar_maks + 4, 16)
+    lebar_kolom = [62, 34, 46, 44]  # Total = 186 mm (pas di A4 margin 12mm)
 
-    return output.getvalue()
+    for idx_kls, kls in enumerate(daftar_kelas):
+        if idx_kls > 0:
+            pdf.add_page()
+        else:
+            pdf.add_page()
+
+        pdf.set_font("Helvetica", "B", 14)
+        pdf.cell(0, 8, teks_aman_pdf(f"Rekap Presensi Pratama Course — {kls}"), ln=True)
+
+        pdf.set_font("Helvetica", "", 9)
+        pdf.cell(0, 6, teks_aman_pdf(f"Dicetak (WIB): {waktu_wib_sekarang().strftime('%Y-%m-%d %H:%M:%S')}"), ln=True)
+        pdf.ln(3)
+
+        sub_df = df_aman[df_aman["Jenis Kelas"] == kls][KOLOM_PDF].copy()
+
+        # Header tabel
+        pdf.set_fill_color(30, 64, 120)
+        pdf.set_text_color(255, 255, 255)
+        pdf.set_font("Helvetica", "B", 9)
+        for col_name, w_col in zip(KOLOM_PDF, lebar_kolom):
+            pdf.cell(w_col, 8, teks_aman_pdf(col_name), border=1, align="C", fill=True)
+        pdf.ln()
+
+        # Isi tabel
+        pdf.set_text_color(0, 0, 0)
+        pdf.set_font("Helvetica", "", 9)
+        if sub_df.empty:
+            pdf.cell(sum(lebar_kolom), 8, teks_aman_pdf("Belum ada data presensi untuk jenis kelas ini."), border=1, align="C")
+            pdf.ln()
+        else:
+            for _, row in sub_df.iloc[::-1].iterrows():
+                vals = [
+                    teks_aman_pdf(row["Nama"])[:34],
+                    teks_aman_pdf(row["Jam Presensi"]),
+                    teks_aman_pdf(row["Jenis Kelas"]),
+                    teks_aman_pdf(row["Status Kehadiran"]),
+                ]
+                for val, w_col in zip(vals, lebar_kolom):
+                    pdf.cell(w_col, 7.5, val, border=1, align="L")
+                pdf.ln()
+
+    out = pdf.output()
+    if isinstance(out, (bytes, bytearray)):
+        return bytes(out)
+    return str(out).encode("latin-1", errors="replace")
 
 
 if "versi_db" not in st.session_state:
@@ -518,7 +586,7 @@ batas_cocok = st.sidebar.slider(
     step=1.0
 )
 
-recognizer, id_to_nama, nama_to_path, ref_vecs_per_nama = bangun_model_wajah(
+recognizer, id_to_nama, nama_to_path, ref_vecs_per_nama, kelas_per_nama = bangun_model_wajah(
     FOTO_DB_DIR, st.session_state.versi_db
 )
 daftar_nama_siswa = sorted(list(nama_to_path.keys()))
@@ -538,7 +606,7 @@ else:
 
 if menu_aktif == "Daftar Diri":
     st.title("Daftar Diri — Scan Wajah Database")
-    st.caption("Jika nama sudah ada di database, scan baru akan otomatis menggantikan data lama dengan nama tersebut.")
+    st.caption("Nama dan Jenis Kelas yang didaftarkan di sini akan otomatis dipakai saat presensi foto.")
 
     col_d1, col_d2 = st.columns([1.05, 1.25], gap="large")
     with col_d1:
@@ -603,6 +671,13 @@ if menu_aktif == "Daftar Diri":
                     with open(path_simpan, "wb") as f:
                         f.write(raw_daftar)
 
+                    meta = muat_metadata_db()
+                    meta[nama_aman] = {
+                        "nama": nama_aman,
+                        "jenis_kelas": jenis_kelas_daftar
+                    }
+                    simpan_metadata_db(meta)
+
                     st.session_state.versi_db += 1
                     st.session_state.last_result = None
                     st.session_state.last_hash = None
@@ -618,9 +693,10 @@ if menu_aktif == "Daftar Diri":
     col_db_list, col_db_reset = st.columns([2.2, 1], gap="large")
 
     with col_db_list:
-        st.subheader("Daftar Nama di Database")
+        st.subheader("Daftar Nama & Jenis Kelas di Database")
         if daftar_nama_siswa:
-            st.write(", ".join(daftar_nama_siswa))
+            ringkasan_db = [f"{n} ({kelas_per_nama.get(n, 'Reguler')})" for n in daftar_nama_siswa]
+            st.write(", ".join(ringkasan_db))
         else:
             st.info("Belum ada data wajah. Lakukan scan di menu **Daftar Diri**.")
 
@@ -638,7 +714,7 @@ if menu_aktif == "Daftar Diri":
 
 else:  # menu_aktif == "Presensi"
     st.title("Presensi — Ambil Foto Absen")
-    st.caption("Pilih Jenis Kelas & ambil foto absen (waktu WIB). Cocok = Hadir, Beda = Tidak Cocok.")
+    st.caption("Cukup ambil foto absen: Nama, Jenis Kelas, Jam Presensi (WIB), dan Status Kehadiran otomatis menyesuaikan dari database.")
 
     if recognizer is None or not id_to_nama:
         st.warning("Database wajah masih kosong. Silakan buka menu **Daftar Diri** di sidebar terlebih dahulu.")
@@ -647,12 +723,6 @@ else:  # menu_aktif == "Presensi"
 
         with col_p1:
             st.subheader("Ambil Foto Absen")
-            jenis_kelas_absen = st.selectbox(
-                "Jenis Kelas",
-                options=JENIS_KELAS_OPSI,
-                index=0,
-                key="jenis_kelas_presensi"
-            )
             foto_absen = st.camera_input("Ambil Foto Absen", key="cam_presensi")
 
             if foto_absen is not None:
@@ -663,7 +733,9 @@ else:  # menu_aktif == "Presensi"
                     pil_img = Image.open(io.BytesIO(raw_bytes)).convert("RGB")
                     img_bgr = cv2.cvtColor(np.array(pil_img), cv2.COLOR_RGB2BGR)
 
-                    hasil = cocokkan_wajah(img_bgr, recognizer, id_to_nama, nama_to_path, ref_vecs_per_nama)
+                    hasil = cocokkan_wajah(
+                        img_bgr, recognizer, id_to_nama, nama_to_path, ref_vecs_per_nama, kelas_per_nama
+                    )
                     is_cocok = hasil["skor"] >= batas_cocok
 
                     now_wib = waktu_wib_sekarang()
@@ -672,7 +744,12 @@ else:  # menu_aktif == "Presensi"
 
                     if is_cocok and st.session_state.saved_hash != img_hash:
                         df_rekap = simpan_presensi(
-                            df_rekap, hasil["nama"], jenis_kelas_absen, hasil["skor"], raw_bytes, now_wib
+                            df_rekap,
+                            hasil["nama"],
+                            hasil["jenis_kelas"],
+                            hasil["skor"],
+                            raw_bytes,
+                            now_wib
                         )
                         st.session_state.saved_hash = img_hash
 
@@ -680,7 +757,7 @@ else:  # menu_aktif == "Presensi"
                         "hash": img_hash,
                         "cocok": is_cocok,
                         "nama_terdekat": hasil["nama"],
-                        "jenis_kelas": jenis_kelas_absen,
+                        "jenis_kelas": hasil["jenis_kelas"],
                         "skor": hasil["skor"],
                         "tanggal": tgl_str,
                         "jam": jam_str,
@@ -695,11 +772,11 @@ else:  # menu_aktif == "Presensi"
             st.subheader("Status Pencocokan")
             res = st.session_state.last_result
             if res is None:
-                st.info("Pilih Jenis Kelas dan ambil foto absen melalui kamera.")
+                st.info("Ambil foto absen melalui kamera untuk mencatat kehadiran otomatis.")
             elif res["cocok"]:
                 st.success(
-                    f"**{res['nama_terdekat']}** ({res['jenis_kelas']}) — Status: **Hadir** "
-                    f"({res['tanggal']} {res['jam']} WIB | Kemiripan: {res['skor']}%)"
+                    f"**{res['nama_terdekat']}** — Kelas: **{res['jenis_kelas']}** — "
+                    f"Status: **Hadir** ({res['tanggal']} {res['jam']} WIB | Kemiripan: {res['skor']}%)"
                 )
                 c1, c2 = st.columns(2)
                 with c1:
@@ -708,23 +785,10 @@ else:  # menu_aktif == "Presensi"
                     st.image(res["foto_db"], caption=f"Database: {res['nama_terdekat']}", width="stretch")
             else:
                 st.warning(
-                    f"**Tidak Cocok** — Kemiripan tertinggi ({res['skor']}%) di bawah batas ({batas_cocok}%)."
+                    f"**Tidak Cocok** — Kemiripan tertinggi ({res['skor']}%) di bawah batas ({batas_cocok}%). "
+                    "Wajah belum cocok dengan database."
                 )
                 st.image(res["preview_rgb"], caption="Foto Absen (Tidak Cocok)", width=260)
-
-                pilihan_manual = st.selectbox(
-                    "Pilih Nama Manual (jika ingin dicatat Hadir):",
-                    options=daftar_nama_siswa,
-                    index=daftar_nama_siswa.index(res["nama_terdekat"]) if res["nama_terdekat"] in daftar_nama_siswa else 0,
-                    key=f"pilih_{res['hash']}"
-                )
-                if st.button("Catat Hadir", type="primary", key=f"btn_{res['hash']}"):
-                    df_rekap = simpan_presensi(
-                        df_rekap, pilihan_manual, jenis_kelas_absen, res["skor"], res["foto_cam"], res["now_wib"]
-                    )
-                    st.session_state.saved_hash = res["hash"]
-                    st.success(f"**{pilihan_manual}** ({jenis_kelas_absen}) berhasil dicatat **Hadir**.")
-                    st.rerun()
 
     st.divider()
 
@@ -732,13 +796,13 @@ else:  # menu_aktif == "Presensi"
     with col_judul:
         st.subheader("Rekap Kehadiran (Dikelompokkan Per Tanggal)")
     with col_dl:
-        excel_data = buat_file_excel_per_jenis_kelas(df_rekap)
+        pdf_data = buat_file_pdf_per_jenis_kelas(df_rekap)
         tgl_unduh = waktu_wib_sekarang().strftime("%Y-%m-%d")
         st.download_button(
-            label="Download Excel (.xlsx)",
-            data=excel_data,
-            file_name=f"Presensi_Pratama_Course_{tgl_unduh}.xlsx",
-            mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            label="Download PDF (.pdf)",
+            data=pdf_data,
+            file_name=f"Presensi_Pratama_Course_{tgl_unduh}.pdf",
+            mime="application/pdf",
             type="primary",
             width="stretch"
         )
@@ -802,7 +866,7 @@ else:  # menu_aktif == "Presensi"
 
         tanggal_tampil = daftar_tanggal if filter_tgl == "Semua Tanggal" else [filter_tgl]
         for tgl in tanggal_tampil:
-            sub_df = df_tampil[df_tampil["Tanggal"].astype(str) == str(tgl)][KOLOM_EXCEL].copy()
+            sub_df = df_tampil[df_tampil["Tanggal"].astype(str) == str(tgl)][KOLOM_PDF].copy()
             sub_df = sub_df.iloc[::-1].reset_index(drop=True)
             if sub_df.empty:
                 continue

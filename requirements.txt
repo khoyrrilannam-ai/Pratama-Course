@@ -1,6 +1,6 @@
 streamlit
 opencv-contrib-python-headless
 pandas
-openpyxl
+fpdf2
 pillow
 numpy
