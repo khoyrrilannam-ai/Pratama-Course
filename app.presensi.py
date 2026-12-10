@@ -28,6 +28,10 @@ LOGO_PATH = os.path.join(BASE_DIR, "Logo Les.jpg")
 os.makedirs(FOTO_DB_DIR, exist_ok=True)
 os.makedirs(LOG_DIR, exist_ok=True)
 
+JENIS_KELAS_OPSI = ["Reguler", "Private", "Door to door"]
+KOLOM_REKAP = ["Tanggal", "Jam Presensi", "Nama", "Jenis Kelas", "Status Kehadiran", "Kemiripan (%)", "Bukti Foto"]
+KOLOM_EXCEL = ["Nama", "Jam Presensi", "Jenis Kelas", "Status Kehadiran"]
+
 FACE_CASCADE = cv2.CascadeClassifier(
     cv2.data.haarcascades + "haarcascade_frontalface_default.xml"
 )
@@ -352,7 +356,14 @@ def cocokkan_wajah(img_bgr: np.ndarray, recognizer, id_to_nama: dict, nama_to_pa
     }
 
 
-def simpan_presensi(df_rekap: pd.DataFrame, nama_siswa: str, skor: float, raw_bytes: bytes, now_wib: datetime) -> pd.DataFrame:
+def simpan_presensi(
+    df_rekap: pd.DataFrame,
+    nama_siswa: str,
+    jenis_kelas: str,
+    skor: float,
+    raw_bytes: bytes,
+    now_wib: datetime
+) -> pd.DataFrame:
     tgl_str = now_wib.strftime("%Y-%m-%d")
     jam_str = now_wib.strftime("%H:%M:%S")
     stamp = now_wib.strftime("%Y%m%d_%H%M%S")
@@ -368,9 +379,10 @@ def simpan_presensi(df_rekap: pd.DataFrame, nama_siswa: str, skor: float, raw_by
 
     baris_baru = pd.DataFrame([{
         "Tanggal": tgl_str,
-        "Jam": jam_str,
-        "Nama Siswa": nama_siswa,
-        "Status": "Hadir",
+        "Jam Presensi": jam_str,
+        "Nama": nama_siswa,
+        "Jenis Kelas": jenis_kelas,
+        "Status Kehadiran": "Hadir",
         "Kemiripan (%)": skor,
         "Bukti Foto": nama_bukti
     }])
@@ -395,26 +407,42 @@ def hapus_bukti_foto(nama_bukti: str):
 
 
 def bersihkan_df_rekap(df: pd.DataFrame) -> pd.DataFrame:
-    kolom_rekap = ["Tanggal", "Jam", "Nama Siswa", "Status", "Kemiripan (%)", "Bukti Foto"]
     if df is None or df.empty:
-        return pd.DataFrame(columns=kolom_rekap)
+        return pd.DataFrame(columns=KOLOM_REKAP)
 
     df_clean = df.copy()
-    for col in kolom_rekap:
+
+    # Kompatibilitas balik jika ada file CSV lama
+    if "Jam Presensi" not in df_clean.columns and "Jam" in df_clean.columns:
+        df_clean["Jam Presensi"] = df_clean["Jam"]
+    if "Nama" not in df_clean.columns and "Nama Siswa" in df_clean.columns:
+        df_clean["Nama"] = df_clean["Nama Siswa"]
+    if "Status Kehadiran" not in df_clean.columns and "Status" in df_clean.columns:
+        df_clean["Status Kehadiran"] = df_clean["Status"]
+    if "Jenis Kelas" not in df_clean.columns:
+        df_clean["Jenis Kelas"] = "Reguler"
+
+    for col in KOLOM_REKAP:
         if col not in df_clean.columns:
             df_clean[col] = ""
-    df_clean = df_clean[kolom_rekap]
+    df_clean = df_clean[KOLOM_REKAP]
 
     df_clean["Tanggal"] = df_clean["Tanggal"].astype(str).str.strip()
-    df_clean["Nama Siswa"] = df_clean["Nama Siswa"].astype(str).str.strip()
+    df_clean["Jam Presensi"] = df_clean["Jam Presensi"].astype(str).str.strip()
+    df_clean["Nama"] = df_clean["Nama"].astype(str).str.strip()
+    df_clean["Jenis Kelas"] = df_clean["Jenis Kelas"].astype(str).str.strip()
+    df_clean.loc[
+        df_clean["Jenis Kelas"].isin(["", "nan", "None"]), "Jenis Kelas"
+    ] = "Reguler"
+    df_clean["Status Kehadiran"] = df_clean["Status Kehadiran"].astype(str).str.strip()
 
     mask_valid = (
         df_clean["Tanggal"].notna()
         & (df_clean["Tanggal"] != "")
         & (df_clean["Tanggal"].str.lower() != "nan")
-        & df_clean["Nama Siswa"].notna()
-        & (df_clean["Nama Siswa"] != "")
-        & (df_clean["Nama Siswa"].str.lower() != "nan")
+        & df_clean["Nama"].notna()
+        & (df_clean["Nama"] != "")
+        & (df_clean["Nama"].str.lower() != "nan")
     )
     return df_clean[mask_valid].reset_index(drop=True)
 
@@ -422,7 +450,7 @@ def bersihkan_df_rekap(df: pd.DataFrame) -> pd.DataFrame:
 def nama_sheet_aman(judul: str, dipakai: set) -> str:
     bersih = "".join(c for c in str(judul) if c not in r'[]:*?/\\').strip()
     if not bersih:
-        bersih = "Tanggal"
+        bersih = "Kelas"
     bersih = bersih[:31]
     kandidat = bersih
     counter = 2
@@ -434,37 +462,32 @@ def nama_sheet_aman(judul: str, dipakai: set) -> str:
     return kandidat
 
 
-def buat_file_excel_per_tanggal(df: pd.DataFrame) -> bytes:
-    """Membuat file Excel (.xlsx) yang dikelompokkan per tanggal (satu sheet per tanggal)."""
+def buat_file_excel_per_jenis_kelas(df: pd.DataFrame) -> bytes:
+    """
+    Membuat file Excel (.xlsx) dengan sheet terpisah berdasarkan Jenis Kelas
+    (Reguler, Private, Door to door). Kolom: Nama, Jam Presensi, Jenis Kelas, Status Kehadiran.
+    """
     df_aman = bersihkan_df_rekap(df)
     output = io.BytesIO()
     sheet_terpakai = set()
 
-    try:
-        with pd.ExcelWriter(output, engine="openpyxl") as writer:
-            if df_aman.empty:
-                kosong_df = pd.DataFrame(
-                    columns=["Tanggal", "Jam", "Nama Siswa", "Status", "Kemiripan (%)", "Bukti Foto"]
-                )
-                kosong_df.to_excel(writer, index=False, sheet_name=nama_sheet_aman("Rekap", sheet_terpakai))
-            else:
-                tanggal_unik = sorted(df_aman["Tanggal"].unique(), reverse=True)
-                for tgl in tanggal_unik:
-                    sub_df = df_aman[df_aman["Tanggal"] == tgl].copy()
-                    ws_name = nama_sheet_aman(tgl, sheet_terpakai)
-                    sub_df.to_excel(writer, index=False, sheet_name=ws_name)
-                    ws = writer.sheets.get(ws_name)
-                    if ws is not None:
-                        for col_cells in ws.columns:
-                            lebar_maks = max(len(str(cell.value or "")) for cell in col_cells)
-                            ws.column_dimensions[col_cells[0].column_letter].width = max(lebar_maks + 4, 14)
+    daftar_kelas = list(JENIS_KELAS_OPSI)
+    for kls in df_aman["Jenis Kelas"].unique():
+        if kls and kls not in daftar_kelas:
+            daftar_kelas.append(kls)
 
-        return output.getvalue()
-    except Exception:
-        fallback_out = io.BytesIO()
-        with pd.ExcelWriter(fallback_out, engine="openpyxl") as writer:
-            df_aman.to_excel(writer, index=False, sheet_name="Rekap_Presensi")
-        return fallback_out.getvalue()
+    with pd.ExcelWriter(output, engine="openpyxl") as writer:
+        for kls in daftar_kelas:
+            sub_df = df_aman[df_aman["Jenis Kelas"] == kls][KOLOM_EXCEL].copy()
+            ws_name = nama_sheet_aman(kls, sheet_terpakai)
+            sub_df.to_excel(writer, index=False, sheet_name=ws_name)
+            ws = writer.sheets.get(ws_name)
+            if ws is not None:
+                for col_cells in ws.columns:
+                    lebar_maks = max(len(str(cell.value or "")) for cell in col_cells)
+                    ws.column_dimensions[col_cells[0].column_letter].width = max(lebar_maks + 4, 16)
+
+    return output.getvalue()
 
 
 if "versi_db" not in st.session_state:
@@ -501,17 +524,16 @@ recognizer, id_to_nama, nama_to_path, ref_vecs_per_nama = bangun_model_wajah(
 daftar_nama_siswa = sorted(list(nama_to_path.keys()))
 st.sidebar.info(f"Database Terdaftar: **{len(daftar_nama_siswa)} orang**")
 
-kolom_rekap = ["Tanggal", "Jam", "Nama Siswa", "Status", "Kemiripan (%)", "Bukti Foto"]
 if os.path.exists(CSV_PATH):
     try:
         df_raw = pd.read_csv(CSV_PATH, dtype=str)
         df_rekap = bersihkan_df_rekap(df_raw)
         df_rekap.to_csv(CSV_PATH, index=False)
     except Exception:
-        df_rekap = pd.DataFrame(columns=kolom_rekap)
+        df_rekap = pd.DataFrame(columns=KOLOM_REKAP)
         df_rekap.to_csv(CSV_PATH, index=False)
 else:
-    df_rekap = pd.DataFrame(columns=kolom_rekap)
+    df_rekap = pd.DataFrame(columns=KOLOM_REKAP)
     df_rekap.to_csv(CSV_PATH, index=False)
 
 if menu_aktif == "Daftar Diri":
@@ -521,6 +543,7 @@ if menu_aktif == "Daftar Diri":
     col_d1, col_d2 = st.columns([1.05, 1.25], gap="large")
     with col_d1:
         nama_daftar = st.text_input("Nama Siswa")
+        jenis_kelas_daftar = st.selectbox("Jenis Kelas", options=JENIS_KELAS_OPSI, index=0)
         foto_daftar = st.camera_input("Scan Wajah", key="cam_daftar_diri")
 
     with col_d2:
@@ -586,9 +609,9 @@ if menu_aktif == "Daftar Diri":
                     st.cache_resource.clear()
 
                     if diganti:
-                        st.success(f"Nama **{nama_aman}** sudah ada sebelumnya — data lama otomatis digantikan dengan scan baru ({persen_scan}%).")
+                        st.success(f"Nama **{nama_aman}** ({jenis_kelas_daftar}) sudah ada — data lama otomatis digantikan dengan scan baru ({persen_scan}%).")
                     else:
-                        st.success(f"Scan **{nama_aman}** ({persen_scan}%) berhasil disimpan ke database.")
+                        st.success(f"Scan **{nama_aman}** ({jenis_kelas_daftar} | {persen_scan}%) berhasil disimpan ke database.")
                     st.rerun()
 
     st.divider()
@@ -615,7 +638,7 @@ if menu_aktif == "Daftar Diri":
 
 else:  # menu_aktif == "Presensi"
     st.title("Presensi — Ambil Foto Absen")
-    st.caption("Waktu tercatat otomatis sesuai WIB (Asia/Jakarta). Ambil foto absen → Cocok = Hadir, Beda = Tidak Cocok.")
+    st.caption("Pilih Jenis Kelas & ambil foto absen (waktu WIB). Cocok = Hadir, Beda = Tidak Cocok.")
 
     if recognizer is None or not id_to_nama:
         st.warning("Database wajah masih kosong. Silakan buka menu **Daftar Diri** di sidebar terlebih dahulu.")
@@ -624,6 +647,12 @@ else:  # menu_aktif == "Presensi"
 
         with col_p1:
             st.subheader("Ambil Foto Absen")
+            jenis_kelas_absen = st.selectbox(
+                "Jenis Kelas",
+                options=JENIS_KELAS_OPSI,
+                index=0,
+                key="jenis_kelas_presensi"
+            )
             foto_absen = st.camera_input("Ambil Foto Absen", key="cam_presensi")
 
             if foto_absen is not None:
@@ -642,13 +671,16 @@ else:  # menu_aktif == "Presensi"
                     jam_str = now_wib.strftime("%H:%M:%S")
 
                     if is_cocok and st.session_state.saved_hash != img_hash:
-                        df_rekap = simpan_presensi(df_rekap, hasil["nama"], hasil["skor"], raw_bytes, now_wib)
+                        df_rekap = simpan_presensi(
+                            df_rekap, hasil["nama"], jenis_kelas_absen, hasil["skor"], raw_bytes, now_wib
+                        )
                         st.session_state.saved_hash = img_hash
 
                     st.session_state.last_result = {
                         "hash": img_hash,
                         "cocok": is_cocok,
                         "nama_terdekat": hasil["nama"],
+                        "jenis_kelas": jenis_kelas_absen,
                         "skor": hasil["skor"],
                         "tanggal": tgl_str,
                         "jam": jam_str,
@@ -663,10 +695,10 @@ else:  # menu_aktif == "Presensi"
             st.subheader("Status Pencocokan")
             res = st.session_state.last_result
             if res is None:
-                st.info("Ambil foto absen melalui kamera untuk mengecek kecocokan.")
+                st.info("Pilih Jenis Kelas dan ambil foto absen melalui kamera.")
             elif res["cocok"]:
                 st.success(
-                    f"**{res['nama_terdekat']}** — Status: **Hadir** "
+                    f"**{res['nama_terdekat']}** ({res['jenis_kelas']}) — Status: **Hadir** "
                     f"({res['tanggal']} {res['jam']} WIB | Kemiripan: {res['skor']}%)"
                 )
                 c1, c2 = st.columns(2)
@@ -687,9 +719,11 @@ else:  # menu_aktif == "Presensi"
                     key=f"pilih_{res['hash']}"
                 )
                 if st.button("Catat Hadir", type="primary", key=f"btn_{res['hash']}"):
-                    df_rekap = simpan_presensi(df_rekap, pilihan_manual, res["skor"], res["foto_cam"], res["now_wib"])
+                    df_rekap = simpan_presensi(
+                        df_rekap, pilihan_manual, jenis_kelas_absen, res["skor"], res["foto_cam"], res["now_wib"]
+                    )
                     st.session_state.saved_hash = res["hash"]
-                    st.success(f"**{pilihan_manual}** berhasil dicatat **Hadir**.")
+                    st.success(f"**{pilihan_manual}** ({jenis_kelas_absen}) berhasil dicatat **Hadir**.")
                     st.rerun()
 
     st.divider()
@@ -698,7 +732,7 @@ else:  # menu_aktif == "Presensi"
     with col_judul:
         st.subheader("Rekap Kehadiran (Dikelompokkan Per Tanggal)")
     with col_dl:
-        excel_data = buat_file_excel_per_tanggal(df_rekap)
+        excel_data = buat_file_excel_per_jenis_kelas(df_rekap)
         tgl_unduh = waktu_wib_sekarang().strftime("%Y-%m-%d")
         st.download_button(
             label="Download Excel (.xlsx)",
@@ -713,13 +747,19 @@ else:  # menu_aktif == "Presensi"
         st.info("Belum ada data rekap kehadiran.")
     else:
         daftar_tanggal = sorted(df_rekap["Tanggal"].astype(str).unique(), reverse=True)
-        opsi_filter = ["Semua Tanggal"] + daftar_tanggal
-        filter_tgl = st.selectbox("Filter Kelompok Tanggal", options=opsi_filter)
+        c_flt1, c_flt2 = st.columns(2)
+        with c_flt1:
+            filter_tgl = st.selectbox("Filter Kelompok Tanggal", options=["Semua Tanggal"] + daftar_tanggal)
+        with c_flt2:
+            filter_kelas = st.selectbox("Filter Jenis Kelas", options=["Semua Kelas"] + JENIS_KELAS_OPSI)
 
         with st.expander("Hapus Data Rekap Kehadiran", expanded=False):
             df_dengan_idx = df_rekap.reset_index().rename(columns={"index": "Baris"})
             label_baris = {
-                int(row["Baris"]): f"#{int(row['Baris']) + 1} | {row['Tanggal']} {row['Jam']} — {row['Nama Siswa']} ({row['Status']})"
+                int(row["Baris"]): (
+                    f"#{int(row['Baris']) + 1} | {row['Tanggal']} {row['Jam Presensi']} — "
+                    f"{row['Nama']} [{row['Jenis Kelas']}] ({row['Status Kehadiran']})"
+                )
                 for _, row in df_dengan_idx.iloc[::-1].iterrows()
             }
             baris_dipilih = st.multiselect(
@@ -739,7 +779,11 @@ else:  # menu_aktif == "Presensi"
             if daftar_tanggal:
                 c_ht1, c_ht2 = st.columns([2, 1])
                 with c_ht1:
-                    tgl_hapus = st.selectbox("Atau hapus seluruh data pada tanggal:", options=daftar_tanggal, key="tgl_hapus_select")
+                    tgl_hapus = st.selectbox(
+                        "Atau hapus seluruh data pada tanggal:",
+                        options=daftar_tanggal,
+                        key="tgl_hapus_select"
+                    )
                 with c_ht2:
                     st.write("")
                     st.write("")
@@ -752,10 +796,16 @@ else:  # menu_aktif == "Presensi"
                         st.success(f"Seluruh rekap tanggal **{tgl_hapus}** berhasil dihapus.")
                         st.rerun()
 
+        df_tampil = df_rekap.copy()
+        if filter_kelas != "Semua Kelas":
+            df_tampil = df_tampil[df_tampil["Jenis Kelas"] == filter_kelas]
+
         tanggal_tampil = daftar_tanggal if filter_tgl == "Semua Tanggal" else [filter_tgl]
         for tgl in tanggal_tampil:
-            sub_df = df_rekap[df_rekap["Tanggal"].astype(str) == str(tgl)].copy()
+            sub_df = df_tampil[df_tampil["Tanggal"].astype(str) == str(tgl)][KOLOM_EXCEL].copy()
             sub_df = sub_df.iloc[::-1].reset_index(drop=True)
+            if sub_df.empty:
+                continue
             with st.container(border=True):
                 st.markdown(f"**Tanggal: {tgl}** ({len(sub_df)} catatan)")
                 st.dataframe(sub_df, width="stretch", hide_index=True)
