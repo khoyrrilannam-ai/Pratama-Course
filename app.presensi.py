@@ -59,6 +59,29 @@ PROGRAM_BELAJAR_OPSI = [
     "Pemahaman Psikologi Dasar",
 ]
 
+MATERI_RAPORT_OPSI = [
+    "Matematika dasar kelas 1-2 SD",
+    "Matematika dasar TK/Preschool",
+    "Pelatihan montessori",
+    "Pemahaman psikologi",
+    "Pemahaman bahasa dasar dan bilingual",
+]
+
+SIKAP_PERILAKU_OPSI = [
+    "aktif",
+    "kurang aktif",
+]
+
+BAKAT_POTENSI_OPSI = [
+    "Berenang",
+    "Bela diri",
+    "Menari",
+    "Modeling",
+    "Story Telling",
+    "Bernyanyi",
+    "another",
+]
+
 SKALA_NILAI_NUMERIK = {
     1: "1 = Belum Faham",
     2: "2 = Belum Bisa",
@@ -171,6 +194,29 @@ def muat_e_raport() -> list:
 
 def simpan_e_raport(data_list: list):
     simpan_json_aman(E_RAPORT_PATH, data_list)
+
+
+def hitung_kehadiran_bulan_ini(df_rekap_data: pd.DataFrame, nama_siswa: str, tgl_obj) -> tuple[int, str]:
+    """Menghitung jumlah kehadiran siswa pada bulan/tahun (YYYY-MM) dari database presensi."""
+    if not nama_siswa or df_rekap_data is None or df_rekap_data.empty:
+        return 0, "Belum ada catatan hadir di database presensi"
+
+    kunci_target = normalisasi_nama_kunci(nama_siswa)
+    prefix_bulan = tgl_obj.strftime("%Y-%m")
+    label_bulan = tgl_obj.strftime("%B %Y")
+
+    df_sub = df_rekap_data[
+        (df_rekap_data["Nama"].apply(normalisasi_nama_kunci) == kunci_target)
+        & (df_rekap_data["Tanggal"].astype(str).str.startswith(prefix_bulan))
+    ]
+    if "Status Kehadiran" in df_sub.columns and not df_sub.empty:
+        df_hadir = df_sub[df_sub["Status Kehadiran"].astype(str).str.lower() == "hadir"]
+    else:
+        df_hadir = df_sub
+
+    jumlah = int(len(df_hadir))
+    teks = f"Hadir {jumlah}x pertemuan ({label_bulan})"
+    return jumlah, teks
 
 
 def muat_kontak_ortu() -> dict:
@@ -927,8 +973,12 @@ def buat_pdf_e_raport(raport: dict) -> bytes:
     # Bagian B - LAPORAN UTAMA
     tambah_bagian("Bagian B - LAPORAN UTAMA (Laporan Pembelajaran)")
     tambah_baris_teks("Kehadiran Bulan Ini", raport.get("kehadiran_bulan_ini", "-"))
-    tambah_baris_teks("Materi yang sudah dikuasai", raport.get("materi_dikuasai", "-"))
-    tambah_baris_teks("Materi yang masih perlu bimbingan", raport.get("materi_bimbingan", "-"))
+    dikuasai_list = raport.get("materi_dikuasai_list", [])
+    bimbingan_list = raport.get("materi_bimbingan_list", [])
+    teks_dikuasai = "\n".join(f"- {m}" for m in dikuasai_list) if dikuasai_list else (raport.get("materi_dikuasai") or "-")
+    teks_bimbingan = "\n".join(f"- {m}" for m in bimbingan_list) if bimbingan_list else (raport.get("materi_bimbingan") or "-")
+    tambah_baris_teks("Materi yang sudah dikuasai", teks_dikuasai)
+    tambah_baris_teks("Materi yang masih perlu bimbingan", teks_bimbingan)
     tambah_baris_teks("Sikap dan Perilaku", raport.get("sikap_perilaku", "-"))
 
     # Bagian C - BAKAT/POTENSI & PESAN
@@ -1506,6 +1556,14 @@ elif menu_aktif == "E-Raport Pratama Course":
     now_wib_raport = waktu_wib_sekarang()
     db_dd_raport = muat_db_daftar_diri()
     riwayat_reg_raport = muat_pendaftaran_siswa()
+    kontak_raport_db = muat_kontak_ortu()
+    kontak_raport_by_key = {normalisasi_nama_kunci(k): v for k, v in kontak_raport_db.items()}
+
+    reg_by_key = {}
+    for item_reg in riwayat_reg_raport:
+        nm_r = str(item_reg.get("nama_lengkap", "")).strip()
+        if nm_r:
+            reg_by_key[normalisasi_nama_kunci(nm_r)] = item_reg
 
     kandidat_siswa_raport = []
     for n in sorted(list(db_dd_raport.keys())):
@@ -1519,178 +1577,211 @@ elif menu_aktif == "E-Raport Pratama Course":
     st.title("E-Raport Pratama Course — REPORT BULANAN")
     st.caption("Penilaian Bulanan Siswa • Khusus akses **Administrator** dan **Tutor**.")
 
-    with st.form("form_e_raport_bulanan", clear_on_submit=False):
-        st.subheader("Bagian A - IDENTITAS")
-        c_a1, c_a2 = st.columns(2)
-        with c_a1:
-            if kandidat_siswa_raport:
-                pilihan_siswa_raport = st.selectbox(
-                    "Pilih Nama Siswa Terdaftar (Opsional)",
-                    options=["-- Ketik Manual --"] + kandidat_siswa_raport,
-                    index=0,
-                    key="raport_pilih_siswa"
-                )
-            else:
-                pilihan_siswa_raport = "-- Ketik Manual --"
-            nama_lengkap_raport = st.text_input(
-                "Nama Lengkap",
-                value="" if pilihan_siswa_raport == "-- Ketik Manual --" else pilihan_siswa_raport,
-                placeholder="Contoh: Muhammad Rafif"
+    # Bagian A - IDENTITAS (1 kolom Nama terintegrasi Daftar Diri & Program Belajar terintegrasi Daftar Diri)
+    st.subheader("Bagian A - IDENTITAS")
+    col_a_kiri, col_a_kanan = st.columns(2)
+    with col_a_kiri:
+        if kandidat_siswa_raport:
+            nama_lengkap_raport = st.selectbox(
+                "Nama Lengkap (Terintegrasi Database Daftar Diri)",
+                options=kandidat_siswa_raport,
+                index=0,
+                key="raport_nama_terintegrasi"
             )
-        with c_a2:
-            tanggal_raport_str = st.text_input(
-                "Tanggal (DD/MM/YYYY)",
-                value=now_wib_raport.strftime("%d/%m/%Y"),
-                placeholder="Contoh: 15/10/2026"
-            )
-            program_raport = st.text_input(
-                "Progam Belajar",
-                value="Calistung - Mata Pelajaran Matematika, Bahasa Inggris",
-                placeholder="Contoh: Calistung - Mata Pelajaran Matematika, Bahasa Inggris"
-            )
+        else:
+            st.warning("Belum ada nama siswa di database **Daftar Diri**.")
+            nama_lengkap_raport = ""
 
+        kunci_siswa_r = normalisasi_nama_kunci(nama_lengkap_raport)
+        info_reg_r = reg_by_key.get(kunci_siswa_r, {})
+        info_knt_r = kontak_raport_by_key.get(kunci_siswa_r, {})
+        info_dd_r = db_dd_raport.get(nama_lengkap_raport, {})
+
+        prog_terintegrasi = (
+            str(info_reg_r.get("program_belajar", "")).strip()
+            or str(info_knt_r.get("program_belajar", "")).strip()
+            or f"Kelas {info_dd_r.get('jenis_kelas', 'Reguler')}"
+        )
+
+        program_raport = st.text_input(
+            "Program Belajar (Terintegrasi Daftar Diri)",
+            value=prog_terintegrasi,
+            key=f"raport_prog_{kunci_siswa_r}"
+        )
+
+    with col_a_kanan:
+        tanggal_raport_date = st.date_input(
+            "Tanggal",
+            value=now_wib_raport.date(),
+            key="raport_tgl_date"
+        )
+        tanggal_raport_str = tanggal_raport_date.strftime("%d/%m/%Y")
         nama_tutor_raport = st.text_input(
             "Nama Tutor yang Mengisi",
             value="Amalia Rahmawati" if role_aktif == "Tutor" else "",
-            placeholder="Contoh: Amalia Rahmawati"
+            placeholder="Contoh: Amalia Rahmawati",
+            key="raport_nama_tutor"
         )
 
-        st.divider()
-        st.subheader("Bagian B - LAPORAN UTAMA (Laporan Pembelajaran)")
-        c_b1, c_b2 = st.columns(2)
-        with c_b1:
-            kehadiran_raport = st.text_input(
-                "Kehadiran Bulan Ini",
-                placeholder="Contoh: Hadir 12x pertemuan"
-            )
-            sikap_raport = st.text_input(
-                "Sikap dan Perilaku",
-                placeholder="Contoh: Aktif"
-            )
-        with c_b2:
-            materi_dikuasai_raport = st.text_area(
-                "Materi yang sudah dikuasai",
-                height=105,
-                placeholder="Contoh:\nBaca (baca buku cerita maupun tulisan sendiri)\nMatematika kelas 1-2 SD (pengurangan & penjumlahan)"
-            )
-            materi_bimbingan_raport = st.text_area(
-                "Materi yang masih perlu bimbingan",
-                height=105,
-                placeholder="Contoh:\nTulis (dekte)\nBahasa Indonesia (berbahasa dan komunikasi)"
-            )
+    st.divider()
 
-        st.divider()
-        st.subheader("Bagian C - BAKAT/POTENSI & PESAN")
-        c_c1, c_c2 = st.columns(2)
-        with c_c1:
-            pemahaman_karakter_raport = st.text_area(
-                "Pemahaman karakter anak",
-                height=95,
-                placeholder="Tuliskan pemahaman karakter anak..."
-            )
-            bakat_potensi_raport = st.text_area(
-                "Bakat/Potensi yang terlihat",
-                height=95,
-                placeholder="Contoh: Hal yang terlihat secara langsung maupun tidak, bisa ajak ikut les renang/bela diri/menggambar..."
-            )
-        with c_c2:
-            catatan_kendala_raport = st.text_area(
-                "Catatan Kendala Anak",
-                height=95,
-                placeholder="Tuliskan perkembangan maupun kendala anak..."
-            )
-            saran_ortu_raport = st.text_area(
-                "Saran untuk Orang Tua",
-                height=95,
-                placeholder="Tuliskan saran atau pesan untuk orang tua..."
-            )
+    # Bagian B - LAPORAN UTAMA
+    st.subheader("Bagian B - LAPORAN UTAMA (Laporan Pembelajaran)")
+    _, teks_kehadiran_otomatis = hitung_kehadiran_bulan_ini(
+        df_rekap, nama_lengkap_raport, tanggal_raport_date
+    )
 
-        st.divider()
-        st.subheader("Bagian D - PENILAIAN NUMERIK")
-        st.caption("Skala penilaian: **1 = Belum Faham** | **2 = Belum Bisa** | **3 = Bisa** | **4 = Sangat Bisa**")
-
-        n1, n2, n3, n4 = st.columns(4)
-        with n1:
-            nilai_mtk = st.selectbox(
-                "Matematika",
-                options=[1, 2, 3, 4],
-                index=2,
-                format_func=lambda v: SKALA_NILAI_NUMERIK[v]
-            )
-        with n2:
-            nilai_bindo = st.selectbox(
-                "Bahasa Indonesia",
-                options=[1, 2, 3, 4],
-                index=2,
-                format_func=lambda v: SKALA_NILAI_NUMERIK[v]
-            )
-        with n3:
-            nilai_bing = st.selectbox(
-                "Bahasa Inggris",
-                options=[1, 2, 3, 4],
-                index=2,
-                format_func=lambda v: SKALA_NILAI_NUMERIK[v]
-            )
-        with n4:
-            nilai_ipa = st.selectbox(
-                "Ilmu Pengetahuan Alam (IPA)",
-                options=[1, 2, 3, 4],
-                index=2,
-                format_func=lambda v: SKALA_NILAI_NUMERIK[v]
-            )
-
-        p1, p2 = st.columns([1.2, 1.8])
-        with p1:
-            predikat_pilih = st.selectbox(
-                "Nilai/Predikat Bulan Ini",
-                options=PREDIKAT_BULAN_OPSI + ["Lainnya (Isi Manual)"],
-                index=0
-            )
-        with p2:
-            predikat_custom = st.text_input(
-                "Keterangan Predikat Tambahan / Kustom",
-                value="",
-                placeholder="Isi jika memilih 'Lainnya (Isi Manual)' atau catatan predikat..."
-            )
-
-        simpan_raport_btn = st.form_submit_button(
-            "Simpan E-Raport Bulanan",
-            type="primary",
-            width="stretch"
+    col_b1, col_b2 = st.columns(2)
+    with col_b1:
+        kehadiran_raport = st.text_input(
+            "Kehadiran Bulan Ini (Terintegrasi Database Presensi)",
+            value=teks_kehadiran_otomatis,
+            key=f"raport_hadir_{kunci_siswa_r}_{tanggal_raport_date.strftime('%Y%m')}"
+        )
+        sikap_raport = st.selectbox(
+            "Sikap dan Perilaku",
+            options=SIKAP_PERILAKU_OPSI,
+            index=0,
+            key="raport_sikap"
         )
 
-    if simpan_raport_btn:
+    with col_b2:
+        materi_dikuasai_pilih = st.multiselect(
+            "Materi yang sudah dikuasai",
+            options=MATERI_RAPORT_OPSI,
+            default=[],
+            key="raport_materi_dikuasai"
+        )
+
+        # Otomatis dari Materi yang sudah dikuasai: yang sudah dipilih tidak ada lagi di bimbingan
+        sisa_bimbingan_otomatis = [
+            m for m in MATERI_RAPORT_OPSI if m not in materi_dikuasai_pilih
+        ]
+        materi_bimbingan_pilih = st.multiselect(
+            "Materi yang masih perlu bimbingan (Otomatis dari sisa materi di luar yang sudah dikuasai)",
+            options=sisa_bimbingan_otomatis,
+            default=sisa_bimbingan_otomatis,
+            key=f"raport_materi_bimbingan_{len(materi_dikuasai_pilih)}_{'_'.join(materi_dikuasai_pilih)}"
+        )
+
+    st.divider()
+
+    # Bagian C - BAKAT/POTENSI & PESAN
+    st.subheader("Bagian C - BAKAT/POTENSI & PESAN")
+    col_c1, col_c2 = st.columns(2)
+    with col_c1:
+        pemahaman_karakter_raport = st.text_area(
+            "Pemahaman karakter anak",
+            height=95,
+            placeholder="Tuliskan pemahaman karakter anak...",
+            key="raport_karakter"
+        )
+        bakat_potensi_pilih = st.selectbox(
+            "Bakat/Potensi yang terlihat",
+            options=BAKAT_POTENSI_OPSI,
+            index=0,
+            key="raport_bakat_pilih"
+        )
+        if bakat_potensi_pilih == "another":
+            bakat_potensi_manual = st.text_input(
+                "Isi Manual Bakat/Potensi (another)",
+                placeholder="Tuliskan bakat atau potensi anak...",
+                key="raport_bakat_manual"
+            )
+            bakat_potensi_final = bakat_potensi_manual.strip()
+        else:
+            bakat_potensi_final = bakat_potensi_pilih
+
+    with col_c2:
+        catatan_kendala_raport = st.text_area(
+            "Catatan Kendala Anak",
+            height=95,
+            placeholder="Tuliskan perkembangan maupun kendala anak...",
+            key="raport_kendala"
+        )
+        saran_ortu_raport = st.text_area(
+            "Saran untuk Orang Tua",
+            height=95,
+            placeholder="Tuliskan saran atau pesan untuk orang tua...",
+            key="raport_saran_ortu"
+        )
+
+    st.divider()
+
+    # Bagian D - PENILAIAN NUMERIK (tanpa Keterangan Predikat Tambahan / Kustom)
+    st.subheader("Bagian D - PENILAIAN NUMERIK")
+    st.caption("Skala penilaian: **1 = Belum Faham** | **2 = Belum Bisa** | **3 = Bisa** | **4 = Sangat Bisa**")
+
+    n1, n2, n3, n4 = st.columns(4)
+    with n1:
+        nilai_mtk = st.selectbox(
+            "Matematika",
+            options=[1, 2, 3, 4],
+            index=2,
+            format_func=lambda v: SKALA_NILAI_NUMERIK[v],
+            key="raport_num_mtk"
+        )
+    with n2:
+        nilai_bindo = st.selectbox(
+            "Bahasa Indonesia",
+            options=[1, 2, 3, 4],
+            index=2,
+            format_func=lambda v: SKALA_NILAI_NUMERIK[v],
+            key="raport_num_bindo"
+        )
+    with n3:
+        nilai_bing = st.selectbox(
+            "Bahasa Inggris",
+            options=[1, 2, 3, 4],
+            index=2,
+            format_func=lambda v: SKALA_NILAI_NUMERIK[v],
+            key="raport_num_bing"
+        )
+    with n4:
+        nilai_ipa = st.selectbox(
+            "Ilmu Pengetahuan Alam (IPA)",
+            options=[1, 2, 3, 4],
+            index=2,
+            format_func=lambda v: SKALA_NILAI_NUMERIK[v],
+            key="raport_num_ipa"
+        )
+
+    predikat_pilih = st.selectbox(
+        "Nilai/Predikat Bulan Ini",
+        options=PREDIKAT_BULAN_OPSI,
+        index=0,
+        key="raport_predikat_bulan"
+    )
+
+    st.write("")
+    if st.button("Simpan E-Raport Bulanan", type="primary", width="stretch", key="btn_simpan_raport"):
         nama_r_bersih = " ".join(str(nama_lengkap_raport or "").strip().split())
         tutor_r_bersih = " ".join(str(nama_tutor_raport or "").strip().split())
-        tgl_r_bersih = str(tanggal_raport_str or "").strip() or now_wib_raport.strftime("%d/%m/%Y")
         prog_r_bersih = str(program_raport or "").strip() or "-"
-        predikat_akhir = (
-            predikat_custom.strip()
-            if (predikat_pilih == "Lainnya (Isi Manual)" and predikat_custom.strip())
-            else (
-                f"{predikat_pilih} ({predikat_custom.strip()})"
-                if predikat_custom.strip()
-                else predikat_pilih
-            )
-        )
+        bakat_r_bersih = str(bakat_potensi_final or "").strip()
 
         if not nama_r_bersih:
-            st.error("Nama Lengkap pada Bagian A - IDENTITAS wajib diisi.")
+            st.error("Nama Lengkap pada Bagian A - IDENTITAS wajib dipilih.")
         elif not tutor_r_bersih:
             st.error("Nama Tutor yang Mengisi pada Bagian A - IDENTITAS wajib diisi.")
+        elif bakat_potensi_pilih == "another" and not bakat_r_bersih:
+            st.error("Silakan isi Bakat/Potensi secara manual karena memilih 'another'.")
         else:
+            bimbingan_tersaring = [m for m in materi_bimbingan_pilih if m not in materi_dikuasai_pilih]
             data_raport_baru = {
                 "id": now_wib_raport.strftime("%Y%m%d%H%M%S%f"),
                 "nama_lengkap": nama_r_bersih,
-                "tanggal": tgl_r_bersih,
+                "tanggal": tanggal_raport_str,
                 "program_belajar": prog_r_bersih,
                 "nama_tutor": tutor_r_bersih,
                 "kehadiran_bulan_ini": str(kehadiran_raport or "").strip(),
-                "materi_dikuasai": str(materi_dikuasai_raport or "").strip(),
-                "materi_bimbingan": str(materi_bimbingan_raport or "").strip(),
-                "sikap_perilaku": str(sikap_raport or "").strip(),
+                "materi_dikuasai_list": list(materi_dikuasai_pilih),
+                "materi_bimbingan_list": bimbingan_tersaring,
+                "materi_dikuasai": "\n".join(f"• {m}" for m in materi_dikuasai_pilih),
+                "materi_bimbingan": "\n".join(f"• {m}" for m in bimbingan_tersaring),
+                "sikap_perilaku": str(sikap_raport or "aktif").strip(),
                 "pemahaman_karakter": str(pemahaman_karakter_raport or "").strip(),
-                "bakat_potensi": str(bakat_potensi_raport or "").strip(),
+                "bakat_potensi": bakat_r_bersih,
                 "catatan_kendala": str(catatan_kendala_raport or "").strip(),
                 "saran_orang_tua": str(saran_ortu_raport or "").strip(),
                 "penilaian_numerik": {
@@ -1699,7 +1790,7 @@ elif menu_aktif == "E-Raport Pratama Course":
                     "Bahasa Inggris": int(nilai_bing),
                     "Ilmu Pengetahuan Alam (IPA)": int(nilai_ipa),
                 },
-                "predikat_bulan_ini": predikat_akhir,
+                "predikat_bulan_ini": str(predikat_pilih),
                 "role_penginput": role_aktif,
                 "waktu_simpan_wib": now_wib_raport.strftime("%Y-%m-%d %H:%M:%S"),
             }
@@ -1707,7 +1798,7 @@ elif menu_aktif == "E-Raport Pratama Course":
             daftar_raport = muat_e_raport()
             daftar_raport.append(data_raport_baru)
             simpan_e_raport(daftar_raport)
-            st.success(f"E-Raport Bulanan untuk **{nama_r_bersih}** ({tgl_r_bersih}) berhasil disimpan.")
+            st.success(f"E-Raport Bulanan untuk **{nama_r_bersih}** ({tanggal_raport_str}) berhasil disimpan.")
             st.rerun()
 
     st.divider()
