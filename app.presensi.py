@@ -11,6 +11,7 @@ import numpy as np
 import pandas as pd
 import streamlit as st
 from fpdf import FPDF
+from openpyxl.drawing.image import Image as XLImage
 from PIL import Image
 
 try:
@@ -40,16 +41,15 @@ os.makedirs(BUKTI_BAYAR_DIR, exist_ok=True)
 
 JENIS_KELAS_OPSI = ["Reguler", "Private", "Door to door"]
 KOLOM_REKAP = ["Tanggal", "Jam Presensi", "Nama", "Jenis Kelas", "Status Kehadiran", "Kemiripan (%)", "Bukti Foto"]
-KOLOM_PDF = ["Nama", "Jam Presensi", "Jenis Kelas", "Status Kehadiran"]
-KOLOM_KEUANGAN = [
-    "Tanggal",
-    "Jam",
+KOLOM_PDF_PRESENSI = ["Nama", "Jam Presensi", "Jenis Kelas", "Status Kehadiran"]
+KOLOM_KEUANGAN_INTI = ["Nama Anak", "Bukti Pembayaran", "Tanggal"]
+KOLOM_KEUANGAN_SIMPAN = [
     "Nama Anak",
+    "Bukti Pembayaran",
+    "Tanggal",
     "Jenis Kelas",
     "No WA Orang Tua",
-    "Nominal Tagihan (Rp)",
-    "Status Pembayaran",
-    "Bukti Pembayaran",
+    "Nominal (Rp)",
     "Catatan"
 ]
 
@@ -116,9 +116,9 @@ def simpan_kontak_ortu(kontak: dict):
 
 def muat_cfg_keuangan() -> dict:
     default_cfg = {
-        "bank": "BCA",
-        "no_rekening": "1234567890",
-        "atas_nama": "Pratama Course",
+        "bank": "BRI",
+        "no_rekening": "5596 0101 3629 502",
+        "atas_nama": "Amalia Rahmawati",
         "tarif_reguler": 100000,
         "tarif_private": 150000,
         "tarif_door_to_door": 300000,
@@ -160,19 +160,19 @@ def info_tagihan_kelas(jenis_kelas: str, cfg: dict):
     kls = str(jenis_kelas or "Reguler").strip()
     if kls == "Private":
         nom = int(cfg.get("tarif_private", 150000))
-        return nom, format_rupiah(nom), f"{format_rupiah(nom)}"
+        return nom, format_rupiah(nom)
     if kls == "Door to door":
         nom = int(cfg.get("tarif_door_to_door", 300000))
         rentang = str(cfg.get("catatan_door_to_door", "Rp. 300.000 - Rp. 600.000"))
-        return nom, format_rupiah(nom), f"{rentang} (Default: {format_rupiah(nom)})"
+        return nom, f"{rentang} (Default: {format_rupiah(nom)})"
     nom = int(cfg.get("tarif_reguler", 100000))
-    return nom, format_rupiah(nom), f"{format_rupiah(nom)}"
+    return nom, format_rupiah(nom)
 
 
 def susun_pesan_wa(jenis_pesan: str, nama_anak: str, jenis_kelas: str, nominal_tampil: str, cfg: dict, tgl_wib: datetime) -> str:
-    bank = cfg.get("bank", "BCA")
-    no_rek = cfg.get("no_rekening", "-")
-    an = cfg.get("atas_nama", "Pratama Course")
+    bank = cfg.get("bank", "BRI")
+    no_rek = cfg.get("no_rekening", "5596 0101 3629 502")
+    an = cfg.get("atas_nama", "Amalia Rahmawati")
     periode = tgl_wib.strftime("%B %Y")
 
     if jenis_pesan == "tanggal_29":
@@ -183,19 +183,19 @@ def susun_pesan_wa(jenis_pesan: str, nama_anak: str, jenis_kelas: str, nominal_t
             f"• Nama Anak: *{nama_anak}*\n"
             f"• Jenis Kelas: *{jenis_kelas}*\n"
             f"• Tagihan: *{nominal_tampil}*\n"
-            f"• Rekening Pembayaran: *{bank} {no_rek}* a.n. *{an}*\n\n"
-            f"Mohon berkenan menyelesaikan pembayaran dan mengunggah bukti pembayaran "
-            f"di menu Keuangan aplikasi Pratama Course. Terima kasih."
+            f"• Rekening: *{bank} {no_rek}* a.n. *{an}*\n\n"
+            f"Mohon berkenan melakukan pembayaran dan mengunggah bukti pembayaran "
+            f"di menu Keuangan. Terima kasih."
         )
 
     return (
         f"Assalamu'alaikum Wr. Wb. Bapak/Ibu Wali Murid dari *{nama_anak}*.\n\n"
-        f"Informasi tagihan les *Pratama Course* (Pemberitahuan Tanggal 24) untuk periode *{periode}*:\n"
+        f"Pemberitahuan tagihan les *Pratama Course* (Tanggal 24) untuk periode *{periode}*:\n"
         f"• Nama Anak: *{nama_anak}*\n"
         f"• Jenis Kelas: *{jenis_kelas}*\n"
         f"• Tagihan: *{nominal_tampil}*\n"
-        f"• Rekening Pembayaran: *{bank} {no_rek}* a.n. *{an}*\n\n"
-        f"Silakan lakukan pembayaran sesuai nominal kelas dan unggah bukti pembayarannya. Terima kasih."
+        f"• Rekening: *{bank} {no_rek}* a.n. *{an}*\n\n"
+        f"Silakan lakukan pembayaran sesuai jenis kelas dan unggah bukti pembayarannya. Terima kasih."
     )
 
 
@@ -612,13 +612,15 @@ def bersihkan_df_rekap(df: pd.DataFrame) -> pd.DataFrame:
 
 def bersihkan_df_keuangan(df: pd.DataFrame) -> pd.DataFrame:
     if df is None or df.empty:
-        return pd.DataFrame(columns=KOLOM_KEUANGAN)
+        return pd.DataFrame(columns=KOLOM_KEUANGAN_SIMPAN)
     df_c = df.copy()
-    for col in KOLOM_KEUANGAN:
+    for col in KOLOM_KEUANGAN_SIMPAN:
         if col not in df_c.columns:
             df_c[col] = ""
-    df_c = df_c[KOLOM_KEUANGAN]
+    df_c = df_c[KOLOM_KEUANGAN_SIMPAN]
     df_c["Nama Anak"] = df_c["Nama Anak"].astype(str).str.strip()
+    df_c["Tanggal"] = df_c["Tanggal"].astype(str).str.strip()
+    df_c["Bukti Pembayaran"] = df_c["Bukti Pembayaran"].astype(str).str.strip()
     mask_ok = df_c["Nama Anak"].notna() & (df_c["Nama Anak"] != "") & (df_c["Nama Anak"].str.lower() != "nan")
     return df_c[mask_ok].reset_index(drop=True)
 
@@ -628,10 +630,6 @@ def teks_aman_pdf(teks: str) -> str:
 
 
 def buat_file_pdf_per_jenis_kelas(df: pd.DataFrame) -> bytes:
-    """
-    Membuat file PDF (.pdf) terpisah per Jenis Kelas (Reguler, Private, Door to door).
-    Kolom: Nama, Jam Presensi, Jenis Kelas, Status Kehadiran.
-    """
     df_aman = bersihkan_df_rekap(df)
     pdf = FPDF(orientation="P", unit="mm", format="A4")
     pdf.set_auto_page_break(auto=True, margin=12)
@@ -653,12 +651,12 @@ def buat_file_pdf_per_jenis_kelas(df: pd.DataFrame) -> bytes:
         pdf.cell(0, 6, teks_aman_pdf(f"Dicetak (WIB): {waktu_wib_sekarang().strftime('%Y-%m-%d %H:%M:%S')}"), ln=True)
         pdf.ln(3)
 
-        sub_df = df_aman[df_aman["Jenis Kelas"] == kls][KOLOM_PDF].copy()
+        sub_df = df_aman[df_aman["Jenis Kelas"] == kls][KOLOM_PDF_PRESENSI].copy()
 
         pdf.set_fill_color(30, 64, 120)
         pdf.set_text_color(255, 255, 255)
         pdf.set_font("Helvetica", "B", 9)
-        for col_name, w_col in zip(KOLOM_PDF, lebar_kolom):
+        for col_name, w_col in zip(KOLOM_PDF_PRESENSI, lebar_kolom):
             pdf.cell(w_col, 8, teks_aman_pdf(col_name), border=1, align="C", fill=True)
         pdf.ln()
 
@@ -683,6 +681,111 @@ def buat_file_pdf_per_jenis_kelas(df: pd.DataFrame) -> bytes:
     if isinstance(out, (bytes, bytearray)):
         return bytes(out)
     return str(out).encode("latin-1", errors="replace")
+
+
+def buat_pdf_keuangan(df_keu: pd.DataFrame, cfg: dict) -> bytes:
+    """Membuat PDF keuangan berisi Nama Anak, Bukti Pembayaran, dan Tanggal."""
+    df_aman = bersihkan_df_keuangan(df_keu)
+    pdf = FPDF(orientation="P", unit="mm", format="A4")
+    pdf.set_auto_page_break(auto=True, margin=12)
+    pdf.add_page()
+
+    pdf.set_font("Helvetica", "B", 14)
+    pdf.cell(0, 8, teks_aman_pdf("Laporan Keuangan — Pratama Course"), ln=True)
+
+    pdf.set_font("Helvetica", "", 9)
+    pdf.cell(
+        0,
+        6,
+        teks_aman_pdf(
+            f"Rekening: {cfg.get('bank', 'BRI')} {cfg.get('no_rekening', '5596 0101 3629 502')} "
+            f"a.n. {cfg.get('atas_nama', 'Amalia Rahmawati')} | Dicetak: {waktu_wib_sekarang().strftime('%Y-%m-%d %H:%M:%S')} WIB"
+        ),
+        ln=True
+    )
+    pdf.ln(3)
+
+    lebar_kolom = [56, 94, 36]  # Nama Anak, Bukti Pembayaran, Tanggal = 186 mm
+
+    pdf.set_fill_color(30, 64, 120)
+    pdf.set_text_color(255, 255, 255)
+    pdf.set_font("Helvetica", "B", 9)
+    for col_name, w_col in zip(KOLOM_KEUANGAN_INTI, lebar_kolom):
+        pdf.cell(w_col, 8, teks_aman_pdf(col_name), border=1, align="C", fill=True)
+    pdf.ln()
+
+    pdf.set_text_color(0, 0, 0)
+    pdf.set_font("Helvetica", "", 9)
+    if df_aman.empty:
+        pdf.cell(sum(lebar_kolom), 8, teks_aman_pdf("Belum ada data pembayaran."), border=1, align="C")
+        pdf.ln()
+    else:
+        for _, row in df_aman.iloc[::-1].iterrows():
+            nama_f = str(row["Bukti Pembayaran"]).strip()
+            p_bukti = os.path.join(BUKTI_BAYAR_DIR, os.path.basename(nama_f))
+            ada_gambar = (
+                bool(nama_f)
+                and os.path.exists(p_bukti)
+                and os.path.splitext(p_bukti)[1].lower() in (".jpg", ".jpeg", ".png", ".webp")
+            )
+
+            vals = [
+                teks_aman_pdf(row["Nama Anak"])[:30],
+                teks_aman_pdf(nama_f)[:52] if nama_f else "-",
+                teks_aman_pdf(row["Tanggal"]),
+            ]
+            for val, w_col in zip(vals, lebar_kolom):
+                pdf.cell(w_col, 7.5, val, border=1, align="L")
+            pdf.ln()
+
+            if ada_gambar:
+                try:
+                    if pdf.get_y() > 235:
+                        pdf.add_page()
+                    pdf.image(p_bukti, x=16, y=pdf.get_y() + 1.5, h=28)
+                    pdf.ln(31)
+                except Exception:
+                    pass
+
+    out = pdf.output()
+    if isinstance(out, (bytes, bytearray)):
+        return bytes(out)
+    return str(out).encode("latin-1", errors="replace")
+
+
+def buat_excel_keuangan(df_keu: pd.DataFrame) -> bytes:
+    """Membuat file Excel (.xlsx) keuangan berisi Nama Anak, Bukti Pembayaran, dan Tanggal."""
+    df_aman = bersihkan_df_keuangan(df_keu)
+    output = io.BytesIO()
+
+    with pd.ExcelWriter(output, engine="openpyxl") as writer:
+        if df_aman.empty:
+            kosong = pd.DataFrame(columns=KOLOM_KEUANGAN_INTI)
+            kosong.to_excel(writer, index=False, sheet_name="Keuangan")
+        else:
+            df_tampil = df_aman[KOLOM_KEUANGAN_INTI].iloc[::-1].reset_index(drop=True)
+            df_tampil.to_excel(writer, index=False, sheet_name="Keuangan")
+            ws = writer.sheets.get("Keuangan")
+            if ws is not None:
+                ws.column_dimensions["A"].width = 28
+                ws.column_dimensions["B"].width = 42
+                ws.column_dimensions["C"].width = 18
+
+                # Sisipkan gambar bukti pembayaran jika tersedia
+                for idx_r, (_, row) in enumerate(df_tampil.iterrows(), start=2):
+                    nama_f = str(row["Bukti Pembayaran"]).strip()
+                    p_bukti = os.path.join(BUKTI_BAYAR_DIR, os.path.basename(nama_f))
+                    if nama_f and os.path.exists(p_bukti) and os.path.splitext(p_bukti)[1].lower() in (".jpg", ".jpeg", ".png"):
+                        try:
+                            ws.row_dimensions[idx_r].height = 68
+                            img_xl = XLImage(p_bukti)
+                            img_xl.height = 80
+                            img_xl.width = 80
+                            ws.add_image(img_xl, f"D{idx_r}")
+                        except Exception:
+                            pass
+
+    return output.getvalue()
 
 
 if "versi_db" not in st.session_state:
@@ -736,9 +839,9 @@ if os.path.exists(KEUANGAN_CSV_PATH):
         df_keu_raw = pd.read_csv(KEUANGAN_CSV_PATH, dtype=str)
         df_keuangan = bersihkan_df_keuangan(df_keu_raw)
     except Exception:
-        df_keuangan = pd.DataFrame(columns=KOLOM_KEUANGAN)
+        df_keuangan = pd.DataFrame(columns=KOLOM_KEUANGAN_SIMPAN)
 else:
-    df_keuangan = pd.DataFrame(columns=KOLOM_KEUANGAN)
+    df_keuangan = pd.DataFrame(columns=KOLOM_KEUANGAN_SIMPAN)
     df_keuangan.to_csv(KEUANGAN_CSV_PATH, index=False)
 
 if menu_aktif == "Daftar Diri":
@@ -850,161 +953,99 @@ if menu_aktif == "Daftar Diri":
             st.rerun()
 
 elif menu_aktif == "Keuangan":
-    st.title("Keuangan — Pembayaran & Notifikasi Tagihan Orang Tua")
-    st.caption("Mengacu langsung pada database foto diri siswa. Tarif: Reguler Rp. 100.000 | Private Rp. 150.000 | Door to door Rp. 300.000 - 600.000.")
+    st.title("Keuangan — Pembayaran & Tagihan Orang Tua")
+    st.caption("Tarif: Reguler Rp. 100.000 | Private Rp. 150.000 | Door to door Rp. 300.000 - 600.000.")
 
     now_wib = waktu_wib_sekarang()
     cfg_keu = muat_cfg_keuangan()
     kontak_ortu = muat_kontak_ortu()
     kontak_by_key = {normalisasi_nama_kunci(k): v for k, v in kontak_ortu.items()}
 
-    # Ringkasan Rekening & Tarif
     with st.container(border=True):
-        st.subheader("Informasi Rekening Pembayaran & Tarif Kelas")
+        st.subheader("Rekening Tujuan Pembayaran")
         rk1, rk2, rk3 = st.columns(3)
-        rk1.metric("Bank & No. Rekening", f"{cfg_keu['bank']} - {cfg_keu['no_rekening']}")
-        rk2.metric("Atas Nama", cfg_keu["atas_nama"])
-        rk3.metric("Tanggal Hari Ini (WIB)", now_wib.strftime("%Y-%m-%d"))
-
-        st.markdown(
-            f"**Tarif Bulanan:** Reguler **{format_rupiah(cfg_keu['tarif_reguler'])}** • "
-            f"Private **{format_rupiah(cfg_keu['tarif_private'])}** • "
-            f"Door to door **{cfg_keu['catatan_door_to_door']}**"
-        )
-
-        with st.expander("Ubah Pengaturan Nomor Rekening / Tarif", expanded=False):
-            ec1, ec2, ec3 = st.columns(3)
-            with ec1:
-                bank_inp = st.text_input("Nama Bank", value=cfg_keu["bank"])
-            with ec2:
-                rek_inp = st.text_input("Nomor Rekening", value=cfg_keu["no_rekening"])
-            with ec3:
-                an_inp = st.text_input("Atas Nama Rekening", value=cfg_keu["atas_nama"])
-
-            et1, et2, et3, et4 = st.columns(4)
-            with et1:
-                tarif_reg_inp = st.number_input("Tarif Reguler (Rp)", min_value=0, step=10000, value=int(cfg_keu["tarif_reguler"]))
-            with et2:
-                tarif_prv_inp = st.number_input("Tarif Private (Rp)", min_value=0, step=10000, value=int(cfg_keu["tarif_private"]))
-            with et3:
-                tarif_dtd_inp = st.number_input("Tarif Door to door Default (Rp)", min_value=0, step=10000, value=int(cfg_keu["tarif_door_to_door"]))
-            with et4:
-                rentang_dtd_inp = st.text_input("Rentang Door to door", value=cfg_keu["catatan_door_to_door"])
-
-            if st.button("Simpan Pengaturan Keuangan", type="primary"):
-                cfg_baru = {
-                    "bank": bank_inp.strip() or "BCA",
-                    "no_rekening": rek_inp.strip() or "-",
-                    "atas_nama": an_inp.strip() or "Pratama Course",
-                    "tarif_reguler": int(tarif_reg_inp),
-                    "tarif_private": int(tarif_prv_inp),
-                    "tarif_door_to_door": int(tarif_dtd_inp),
-                    "catatan_door_to_door": rentang_dtd_inp.strip() or "Rp. 300.000 - Rp. 600.000",
-                }
-                simpan_cfg_keuangan(cfg_baru)
-                st.success("Pengaturan rekening dan tarif berhasil disimpan.")
-                st.rerun()
+        rk1.metric("Bank", cfg_keu["bank"])
+        rk2.metric("Nomor Rekening", cfg_keu["no_rekening"])
+        rk3.metric("Atas Nama", cfg_keu["atas_nama"])
 
     st.divider()
 
     if not daftar_nama_siswa:
-        st.warning("Belum ada data anak di database foto diri. Silakan daftarkan wajah siswa di menu **Daftar Diri** terlebih dahulu.")
+        st.warning("Belum ada nama anak di database foto diri. Silakan daftarkan di menu **Daftar Diri** terlebih dahulu.")
     else:
-        col_wa, col_bayar = st.columns([1.05, 1.25], gap="large")
+        col_kiri, col_kanan = st.columns([1.05, 1.25], gap="large")
 
-        # Bagian 1: Tombol & Form Input Nomor WhatsApp Orang Tua (Mengacu Database Foto Diri)
-        with col_wa:
-            st.subheader("1. Input Nomor WhatsApp Orang Tua")
-            st.caption("Nama anak mengacu langsung pada database foto diri (Daftar Diri).")
-
+        # Input Nomor WA Orang Tua (mengacu database foto diri)
+        with col_kiri:
+            st.subheader("Nomor WhatsApp Orang Tua")
             anak_pilih_wa = st.selectbox(
-                "Pilih Nama Anak (Database Foto Diri)",
+                "Nama Anak (Database Foto Diri)",
                 options=daftar_nama_siswa,
                 key="pilih_anak_wa"
             )
             kls_anak_wa = kelas_per_nama.get(anak_pilih_wa, "Reguler")
-            _, _, desk_tagihan_wa = info_tagihan_kelas(kls_anak_wa, cfg_keu)
-
-            info_kontak_saat_ini = kontak_by_key.get(normalisasi_nama_kunci(anak_pilih_wa), {})
-            no_wa_tersimpan = info_kontak_saat_ini.get("no_wa", "")
+            _, desk_tagihan_wa = info_tagihan_kelas(kls_anak_wa, cfg_keu)
+            no_wa_tersimpan = kontak_by_key.get(normalisasi_nama_kunci(anak_pilih_wa), {}).get("no_wa", "")
 
             if anak_pilih_wa in nama_to_path and os.path.exists(nama_to_path[anak_pilih_wa]):
-                c_foto_k, c_det_k = st.columns([0.45, 1])
-                with c_foto_k:
+                c_f, c_d = st.columns([0.42, 1])
+                with c_f:
                     st.image(nama_to_path[anak_pilih_wa], caption=anak_pilih_wa, width="stretch")
-                with c_det_k:
+                with c_d:
                     st.write(f"**Nama Anak:** {anak_pilih_wa}")
                     st.write(f"**Jenis Kelas:** {kls_anak_wa}")
                     st.write(f"**Tagihan:** {desk_tagihan_wa}")
-                    st.write(f"**No. WA Tersimpan:** {no_wa_tersimpan if no_wa_tersimpan else 'Belum diisi'}")
+                    st.write(f"**No. WA:** {no_wa_tersimpan if no_wa_tersimpan else 'Belum diisi'}")
 
             no_wa_input = st.text_input(
                 "Nomor WhatsApp Orang Tua",
                 value=no_wa_tersimpan,
-                placeholder="Contoh: 081234567890 atau 6281234567890",
+                placeholder="Contoh: 081234567890",
                 key=f"inp_wa_{normalisasi_nama_kunci(anak_pilih_wa)}"
             )
 
-            if st.button("Simpan Nomor WhatsApp Orang Tua", type="primary", key="btn_simpan_wa"):
+            if st.button("Simpan Nomor WA", type="primary", key="btn_simpan_wa"):
                 no_bersih = format_wa_internasional(no_wa_input)
                 if len(no_bersih) < 10:
-                    st.error("Masukkan nomor WhatsApp orang tua yang valid (minimal 10 digit).")
+                    st.error("Nomor WhatsApp tidak valid.")
                 else:
                     kontak_ortu[anak_pilih_wa] = {
                         "nama_anak": anak_pilih_wa,
                         "jenis_kelas": kls_anak_wa,
-                        "no_wa": no_bersih,
-                        "diperbarui": now_wib.strftime("%Y-%m-%d %H:%M:%S WIB")
+                        "no_wa": no_bersih
                     }
                     simpan_kontak_ortu(kontak_ortu)
-                    st.success(f"Nomor WA orang tua untuk **{anak_pilih_wa}** ({no_bersih}) berhasil disimpan.")
+                    st.success(f"Nomor WA orang tua untuk **{anak_pilih_wa}** disimpan.")
                     st.rerun()
 
-        # Bagian 2: Pembayaran & Upload Bukti Pembayaran Orang Tua
-        with col_bayar:
-            st.subheader("2. Pembayaran & Bukti Pembayaran Orang Tua")
-            st.caption("Pilih nama anak (dari database foto diri), cek nomor rekening, lalu unggah bukti pembayaran.")
-
+        # Unggah Bukti Pembayaran (mengacu database foto diri)
+        with col_kanan:
+            st.subheader("Bukti Pembayaran Orang Tua")
             anak_pilih_byr = st.selectbox(
                 "Nama Anak (Database Foto Diri)",
                 options=daftar_nama_siswa,
                 key="pilih_anak_bayar"
             )
             kls_anak_byr = kelas_per_nama.get(anak_pilih_byr, "Reguler")
-            nom_default, _, desk_tagihan_byr = info_tagihan_kelas(kls_anak_byr, cfg_keu)
+            nom_default, desk_tagihan_byr = info_tagihan_kelas(kls_anak_byr, cfg_keu)
             no_wa_byr = kontak_by_key.get(normalisasi_nama_kunci(anak_pilih_byr), {}).get("no_wa", "-")
 
-            st.info(
-                f"**Anak:** {anak_pilih_byr} • **Kelas:** {kls_anak_byr} • **Tagihan:** {desk_tagihan_byr}\n\n"
-                f"**Transfer ke:** {cfg_keu['bank']} **{cfg_keu['no_rekening']}** a.n. **{cfg_keu['atas_nama']}** • **WA Ortu:** {no_wa_byr}"
+            st.caption(
+                f"Kelas: **{kls_anak_byr}** • Tagihan: **{desk_tagihan_byr}** • "
+                f"Transfer: **{cfg_keu['bank']} {cfg_keu['no_rekening']} a.n. {cfg_keu['atas_nama']}**"
             )
 
-            nominal_bayar = st.number_input(
-                "Nominal Pembayaran (Rp)",
-                min_value=0,
-                step=10000,
-                value=int(nom_default),
-                key=f"nom_bayar_{normalisasi_nama_kunci(anak_pilih_byr)}"
-            )
-            catatan_bayar = st.text_input(
-                "Catatan (opsional, misal: bulan / cicilan)",
-                placeholder="Contoh: Pembayaran bulan Desember",
-                key="catatan_bayar_inp"
-            )
             file_bukti = st.file_uploader(
                 "Unggah Bukti Pembayaran",
                 type=["jpg", "jpeg", "png", "webp", "pdf"],
                 key="uploader_bukti_bayar"
             )
+            if file_bukti is not None and os.path.splitext(file_bukti.name)[1].lower() in (".jpg", ".jpeg", ".png", ".webp"):
+                st.image(file_bukti.getvalue(), caption="Pratonton Bukti Pembayaran", width=240)
 
-            if file_bukti is not None:
-                nama_ext = os.path.splitext(file_bukti.name)[1].lower()
-                if nama_ext in (".jpg", ".jpeg", ".png", ".webp"):
-                    st.image(file_bukti.getvalue(), caption="Pratonton Bukti Pembayaran", width=280)
-
-            if st.button("Kirim & Simpan Bukti Pembayaran", type="primary", key="btn_simpan_bayar"):
+            if st.button("Simpan Bukti Pembayaran", type="primary", key="btn_simpan_bayar"):
                 if file_bukti is None:
-                    st.error("Silakan unggah file bukti pembayaran terlebih dahulu.")
+                    st.error("Unggah bukti pembayaran terlebih dahulu.")
                 else:
                     ext_asli = os.path.splitext(file_bukti.name)[1].lower()
                     if ext_asli not in (".jpg", ".jpeg", ".png", ".webp", ".pdf"):
@@ -1020,92 +1061,99 @@ elif menu_aktif == "Keuangan":
                         f.write(file_bukti.getvalue())
 
                     baris_bayar = pd.DataFrame([{
-                        "Tanggal": now_wib.strftime("%Y-%m-%d"),
-                        "Jam": now_wib.strftime("%H:%M:%S"),
                         "Nama Anak": anak_pilih_byr,
+                        "Bukti Pembayaran": nama_file_bukti,
+                        "Tanggal": now_wib.strftime("%Y-%m-%d"),
                         "Jenis Kelas": kls_anak_byr,
                         "No WA Orang Tua": no_wa_byr,
-                        "Nominal Tagihan (Rp)": format_rupiah(int(nominal_bayar)),
-                        "Status Pembayaran": "Menunggu Verifikasi / Lunas",
-                        "Bukti Pembayaran": nama_file_bukti,
-                        "Catatan": catatan_bayar.strip()
+                        "Nominal (Rp)": format_rupiah(int(nom_default)),
+                        "Catatan": ""
                     }])
                     df_keuangan = pd.concat([df_keuangan, baris_bayar], ignore_index=True)
                     df_keuangan = bersihkan_df_keuangan(df_keuangan)
                     df_keuangan.to_csv(KEUANGAN_CSV_PATH, index=False)
-                    st.success(f"Bukti pembayaran untuk **{anak_pilih_byr}** ({kls_anak_byr}) berhasil disimpan.")
+                    st.success(f"Bukti pembayaran **{anak_pilih_byr}** ({now_wib.strftime('%Y-%m-%d')}) berhasil disimpan.")
                     st.rerun()
 
     st.divider()
 
-    # Bagian 3: Jadwal & Pengiriman Pesan WhatsApp Tanggal 24 & Pengingat Terakhir Tanggal 29
-    st.subheader("3. Pesan Tagihan WhatsApp (Tanggal 24 & Pengingat Terakhir Tanggal 29)")
-
-    hari_ini_tgl = now_wib.day
-    if hari_ini_tgl == 24:
-        st.success("Hari ini **Tanggal 24** — Jadwal pengiriman **Pesan Tagihan Pembayaran** kepada orang tua.")
-    elif hari_ini_tgl == 29:
-        st.warning("Hari ini **Tanggal 29** — Jadwal pengiriman **Pesan Pengingat Terakhir** kepada orang tua.")
-    else:
-        st.info(
-            f"Hari ini tanggal **{now_wib.strftime('%d %B %Y')}** (WIB). "
-            "Sistem menyediakan template **Pesan Tanggal 24** dan **Pengingat Terakhir Tanggal 29** untuk setiap anak di database."
-        )
+    # Pesan Tagihan Tanggal 24 & Pengingat Terakhir Tanggal 29
+    st.subheader("Pesan Tagihan WhatsApp (Tanggal 24 & Pengingat Terakhir Tanggal 29)")
+    hari_ini = now_wib.day
+    if hari_ini == 24:
+        st.success("Hari ini **Tanggal 24** — Jadwal pesan tagihan pembayaran.")
+    elif hari_ini == 29:
+        st.warning("Hari ini **Tanggal 29** — Jadwal pesan pengingat terakhir.")
 
     if daftar_nama_siswa:
         jenis_pesan_pilih = st.radio(
-            "Pilih Jenis Pesan WhatsApp",
+            "Jenis Pesan",
             options=["tanggal_24", "tanggal_29"],
             format_func=lambda x: (
-                "Pesan Tanggal 24 (Tagihan Pembayaran)"
+                "Tanggal 24 (Pesan Tagihan)"
                 if x == "tanggal_24"
-                else "Pesan Tanggal 29 (Pengingat Terakhir)"
+                else "Tanggal 29 (Pengingat Terakhir)"
             ),
-            index=1 if hari_ini_tgl >= 29 else 0,
+            index=1 if hari_ini >= 29 else 0,
             horizontal=True
         )
 
         for nama_anak in daftar_nama_siswa:
             kls_a = kelas_per_nama.get(nama_anak, "Reguler")
-            _, nom_rp_a, desk_a = info_tagihan_kelas(kls_a, cfg_keu)
+            _, desk_a = info_tagihan_kelas(kls_a, cfg_keu)
             no_wa_a = kontak_by_key.get(normalisasi_nama_kunci(nama_anak), {}).get("no_wa", "")
             pesan_jadi = susun_pesan_wa(jenis_pesan_pilih, nama_anak, kls_a, desk_a, cfg_keu, now_wib)
             link_wa_a = buat_link_wa(no_wa_a, pesan_jadi)
 
             with st.container(border=True):
-                c_info_wa, c_aksi_wa = st.columns([2.3, 1])
-                with c_info_wa:
-                    st.markdown(f"**{nama_anak}** — Kelas: **{kls_a}** — Tagihan: **{desk_a}**")
-                    st.caption(f"No. WA Orang Tua: `{no_wa_a if no_wa_a else 'Belum diisi'}`")
-                    with st.expander("Lihat Isi Pesan WhatsApp", expanded=False):
-                        st.text(pesan_jadi)
-                with c_aksi_wa:
+                c1_w, c2_w = st.columns([2.4, 1])
+                with c1_w:
+                    st.markdown(f"**{nama_anak}** ({kls_a} — {desk_a}) • WA: `{no_wa_a if no_wa_a else 'Belum diisi'}`")
+                    st.text(pesan_jadi)
+                with c2_w:
                     st.write("")
                     if link_wa_a:
-                        st.link_button(
-                            "Kirim Pesan WA",
-                            url=link_wa_a,
-                            type="primary",
-                            width="stretch"
-                        )
+                        st.link_button("Buka WhatsApp", url=link_wa_a, type="primary", width="stretch")
                     else:
-                        st.button(
-                            "No. WA Belum Diisi",
-                            disabled=True,
-                            key=f"wa_dis_{normalisasi_nama_kunci(nama_anak)}",
-                            width="stretch"
-                        )
+                        st.button("WA Belum Diisi", disabled=True, key=f"no_wa_btn_{normalisasi_nama_kunci(nama_anak)}", width="stretch")
 
     st.divider()
 
-    # Bagian 4: Rekap & Bukti Pembayaran Tersimpan
-    st.subheader("4. Rekap & Bukti Pembayaran Masuk")
-    if df_keuangan.empty:
-        st.info("Belum ada bukti pembayaran yang tercatat.")
-    else:
-        st.dataframe(df_keuangan.iloc[::-1].reset_index(drop=True), width="stretch", hide_index=True)
+    # Rekap Keuangan + Output Excel & PDF Keuangan (Nama Anak, Bukti Pembayaran, Tanggal)
+    col_hk, col_dl_ex, col_dl_pdf = st.columns([2.2, 1, 1])
+    with col_hk:
+        st.subheader("Rekap Keuangan")
+    with col_dl_ex:
+        excel_keu_bytes = buat_excel_keuangan(df_keuangan)
+        st.download_button(
+            label="Download Excel (.xlsx)",
+            data=excel_keu_bytes,
+            file_name=f"Keuangan_Pratama_Course_{now_wib.strftime('%Y-%m-%d')}.xlsx",
+            mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            type="secondary",
+            width="stretch"
+        )
+    with col_dl_pdf:
+        pdf_keu_bytes = buat_pdf_keuangan(df_keuangan, cfg_keu)
+        st.download_button(
+            label="Download PDF (.pdf)",
+            data=pdf_keu_bytes,
+            file_name=f"Keuangan_Pratama_Course_{now_wib.strftime('%Y-%m-%d')}.pdf",
+            mime="application/pdf",
+            type="primary",
+            width="stretch"
+        )
 
-        with st.expander("Lihat Gambar Bukti Pembayaran & Hapus Data Keuangan", expanded=False):
+    if df_keuangan.empty:
+        st.info("Belum ada data keuangan.")
+    else:
+        st.dataframe(
+            df_keuangan[KOLOM_KEUANGAN_INTI].iloc[::-1].reset_index(drop=True),
+            width="stretch",
+            hide_index=True
+        )
+
+        with st.expander("Pratonton Bukti Pembayaran & Hapus Data", expanded=False):
             for idx_k, row_k in df_keuangan.iloc[::-1].iterrows():
                 nama_f_bukti = str(row_k.get("Bukti Pembayaran", "")).strip()
                 p_bukti = os.path.join(BUKTI_BAYAR_DIR, os.path.basename(nama_f_bukti))
@@ -1113,14 +1161,12 @@ elif menu_aktif == "Keuangan":
                     cb1, cb2, cb3 = st.columns([1, 2.2, 0.8])
                     with cb1:
                         if nama_f_bukti and os.path.exists(p_bukti) and os.path.splitext(p_bukti)[1].lower() in (".jpg", ".jpeg", ".png", ".webp"):
-                            st.image(p_bukti, caption=nama_f_bukti, width=160)
+                            st.image(p_bukti, caption=nama_f_bukti, width=150)
                         else:
-                            st.caption(f"File: {nama_f_bukti or '-'}")
+                            st.caption(nama_f_bukti or "-")
                     with cb2:
-                        st.markdown(f"**{row_k['Nama Anak']}** ({row_k['Jenis Kelas']}) — {row_k['Nominal Tagihan (Rp)']}")
-                        st.caption(f"Waktu: {row_k['Tanggal']} {row_k['Jam']} | WA: {row_k['No WA Orang Tua']}")
-                        if row_k["Catatan"]:
-                            st.caption(f"Catatan: {row_k['Catatan']}")
+                        st.markdown(f"**{row_k['Nama Anak']}** — Tanggal: **{row_k['Tanggal']}**")
+                        st.caption(f"Bukti: {nama_f_bukti}")
                     with cb3:
                         if st.button("Hapus", key=f"del_keu_{idx_k}", type="secondary"):
                             if nama_f_bukti and os.path.exists(p_bukti) and os.path.isfile(p_bukti):
@@ -1130,7 +1176,7 @@ elif menu_aktif == "Keuangan":
                                     pass
                             df_keuangan = df_keuangan.drop(index=idx_k).reset_index(drop=True)
                             df_keuangan.to_csv(KEUANGAN_CSV_PATH, index=False)
-                            st.success("Data pembayaran dihapus.")
+                            st.success("Data keuangan dihapus.")
                             st.rerun()
 
 elif menu_aktif == "Presensi":
@@ -1287,7 +1333,7 @@ elif menu_aktif == "Presensi":
 
         tanggal_tampil = daftar_tanggal if filter_tgl == "Semua Tanggal" else [filter_tgl]
         for tgl in tanggal_tampil:
-            sub_df = df_tampil[df_tampil["Tanggal"].astype(str) == str(tgl)][KOLOM_PDF].copy()
+            sub_df = df_tampil[df_tampil["Tanggal"].astype(str) == str(tgl)][KOLOM_PDF_PRESENSI].copy()
             sub_df = sub_df.iloc[::-1].reset_index(drop=True)
             if sub_df.empty:
                 continue
