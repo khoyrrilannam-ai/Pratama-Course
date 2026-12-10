@@ -1,3 +1,4 @@
+import hashlib
 import io
 import json
 import os
@@ -26,268 +27,6 @@ st.set_page_config(
     layout="wide"
 )
 
-
-def terapkan_tema_holographic():
-    st.markdown(
-        """
-        <style>
-        @keyframes holoShift {
-            0% { background-position: 0% 50%, 100% 20%, 50% 100%, 0% 50%; }
-            50% { background-position: 85% 30%, 15% 75%, 60% 10%, 100% 50%; }
-            100% { background-position: 0% 50%, 100% 20%, 50% 100%, 0% 50%; }
-        }
-
-        @keyframes barFlow {
-            0% { background-position: 0% 50%; }
-            100% { background-position: 200% 50%; }
-        }
-
-        .stApp {
-            background-color: #ECE8FF;
-            background-image:
-                radial-gradient(circle at 14% 18%, rgba(125, 211, 252, 0.58) 0%, transparent 44%),
-                radial-gradient(circle at 86% 22%, rgba(249, 168, 212, 0.58) 0%, transparent 46%),
-                radial-gradient(circle at 52% 88%, rgba(167, 139, 250, 0.54) 0%, transparent 50%),
-                linear-gradient(125deg, #E0F2FE 0%, #EDE9FE 48%, #FCE7F3 100%);
-            background-size: 160% 160%, 160% 160%, 160% 160%, 220% 220%;
-            animation: holoShift 18s ease-in-out infinite;
-            color: #1B223C;
-        }
-
-        .stApp::before {
-            content: "";
-            position: fixed;
-            top: 0;
-            left: 0;
-            right: 0;
-            height: 4px;
-            background: linear-gradient(90deg, #38BDF8, #818CF8, #E879F9, #60A5FA, #38BDF8);
-            background-size: 200% 100%;
-            animation: barFlow 7s linear infinite;
-            z-index: 9999;
-            pointer-events: none;
-        }
-
-        [data-testid="stHeader"] {
-            background: rgba(255, 255, 255, 0.55);
-            backdrop-filter: blur(12px);
-            border-bottom: 1px solid rgba(139, 92, 246, 0.14);
-        }
-
-        [data-testid="stSidebar"] {
-            background: linear-gradient(180deg, rgba(238, 246, 255, 0.90) 0%, rgba(243, 234, 255, 0.90) 54%, rgba(254, 235, 248, 0.90) 100%);
-            backdrop-filter: blur(16px);
-            border-right: 1px solid rgba(139, 92, 246, 0.24);
-        }
-
-        [data-testid="stSidebar"] [data-testid="stMarkdownContainer"] p,
-        [data-testid="stSidebar"] label {
-            color: #1B223C;
-        }
-
-        .holo-hero {
-            display: flex;
-            flex-wrap: wrap;
-            justify-content: space-between;
-            align-items: center;
-            gap: 12px;
-            padding: 14px 18px;
-            margin-bottom: 14px;
-            border-radius: 18px;
-            background: linear-gradient(125deg, rgba(255, 255, 255, 0.78) 0%, rgba(245, 240, 255, 0.74) 55%, rgba(254, 242, 250, 0.78) 100%);
-            backdrop-filter: blur(14px);
-            border: 1px solid rgba(139, 92, 246, 0.26);
-            box-shadow: 0 10px 28px rgba(99, 102, 241, 0.11);
-        }
-
-        .holo-hero-title {
-            font-size: 15px;
-            font-weight: 700;
-            color: #252B52;
-            margin: 0;
-        }
-
-        .holo-hero-sub {
-            font-size: 12.5px;
-            color: #4B527A;
-            margin: 2px 0 0 0;
-        }
-
-        .holo-pills {
-            display: flex;
-            flex-wrap: wrap;
-            gap: 8px;
-        }
-
-        .holo-pill {
-            font-size: 12px;
-            font-weight: 600;
-            padding: 5px 11px;
-            border-radius: 999px;
-            color: #312E81;
-            background: rgba(255, 255, 255, 0.85);
-            border: 1px solid rgba(129, 140, 248, 0.34);
-            box-shadow: 0 2px 8px rgba(99, 102, 241, 0.08);
-        }
-
-        h1 {
-            background: linear-gradient(90deg, #1D4ED8 0%, #6D28D9 52%, #C026D3 100%);
-            -webkit-background-clip: text;
-            -webkit-text-fill-color: transparent;
-            font-weight: 750 !important;
-            letter-spacing: -0.02em;
-        }
-
-        h2, h3 {
-            color: #252B52 !important;
-            font-weight: 650 !important;
-        }
-
-        [data-testid="stVerticalBlockBorderWrapper"] {
-            background: rgba(255, 255, 255, 0.74) !important;
-            backdrop-filter: blur(14px);
-            border: 1px solid rgba(139, 92, 246, 0.22) !important;
-            border-radius: 18px !important;
-            box-shadow: 0 8px 24px rgba(99, 102, 241, 0.09);
-            transition: transform 0.18s ease, box-shadow 0.18s ease, border-color 0.18s ease;
-        }
-
-        [data-testid="stVerticalBlockBorderWrapper"]:hover {
-            transform: translateY(-2px);
-            border-color: rgba(168, 85, 247, 0.38) !important;
-            box-shadow: 0 12px 30px rgba(109, 40, 217, 0.13);
-        }
-
-        [data-testid="stMetric"] {
-            background: linear-gradient(145deg, rgba(255, 255, 255, 0.84) 0%, rgba(248, 244, 255, 0.78) 100%);
-            border: 1px solid rgba(129, 140, 248, 0.28);
-            border-radius: 16px;
-            padding: 12px 14px;
-            box-shadow: 0 6px 18px rgba(109, 40, 217, 0.08);
-            transition: transform 0.16s ease, box-shadow 0.16s ease;
-        }
-
-        [data-testid="stMetric"]:hover {
-            transform: translateY(-2px);
-            box-shadow: 0 10px 22px rgba(124, 58, 237, 0.14);
-        }
-
-        [data-testid="stMetricValue"] {
-            color: #3B2885 !important;
-            font-weight: 750 !important;
-        }
-
-        .stButton > button[kind="primary"],
-        .stDownloadButton > button[kind="primary"],
-        .stFormSubmitButton > button[kind="primary"] {
-            background: linear-gradient(120deg, #2563EB 0%, #7C3AED 55%, #DB2777 100%) !important;
-            background-size: 160% 160% !important;
-            color: #FFFFFF !important;
-            border: none !important;
-            border-radius: 12px !important;
-            font-weight: 650 !important;
-            box-shadow: 0 6px 18px rgba(124, 58, 237, 0.26);
-            transition: transform 0.15s ease, box-shadow 0.15s ease, filter 0.15s ease;
-        }
-
-        .stButton > button[kind="primary"]:hover,
-        .stDownloadButton > button[kind="primary"]:hover,
-        .stFormSubmitButton > button[kind="primary"]:hover {
-            transform: translateY(-1.5px) scale(1.01);
-            box-shadow: 0 10px 24px rgba(124, 58, 237, 0.36);
-            filter: brightness(1.04);
-        }
-
-        .stButton > button[kind="primary"]:active,
-        .stDownloadButton > button[kind="primary"]:active,
-        .stFormSubmitButton > button[kind="primary"]:active {
-            transform: translateY(0px) scale(0.99);
-        }
-
-        .stButton > button[kind="secondary"],
-        .stDownloadButton > button[kind="secondary"] {
-            background: rgba(255, 255, 255, 0.85) !important;
-            color: #3730A3 !important;
-            border: 1px solid rgba(124, 58, 237, 0.32) !important;
-            border-radius: 12px !important;
-            font-weight: 600 !important;
-            transition: transform 0.15s ease, background-color 0.15s ease;
-        }
-
-        .stButton > button[kind="secondary"]:hover,
-        .stDownloadButton > button[kind="secondary"]:hover {
-            transform: translateY(-1px);
-            background: rgba(245, 240, 255, 0.96) !important;
-        }
-
-        .stTextInput input,
-        .stTextArea textarea,
-        .stNumberInput input,
-        [data-baseweb="select"] > div {
-            background-color: rgba(255, 255, 255, 0.88) !important;
-            border-radius: 11px !important;
-            transition: border-color 0.15s ease, box-shadow 0.15s ease;
-        }
-
-        .stTextInput input:focus,
-        .stTextArea textarea:focus,
-        .stNumberInput input:focus {
-            border-color: #7C3AED !important;
-            box-shadow: 0 0 0 3px rgba(124, 58, 237, 0.16) !important;
-        }
-
-        button[data-baseweb="tab"] {
-            border-radius: 12px 12px 0 0 !important;
-            font-weight: 600 !important;
-            transition: background-color 0.15s ease, color 0.15s ease;
-        }
-
-        [data-testid="stDataFrame"] {
-            background: rgba(255, 255, 255, 0.82);
-            border-radius: 16px;
-            padding: 6px;
-            border: 1px solid rgba(139, 92, 246, 0.22);
-            box-shadow: 0 6px 18px rgba(99, 102, 241, 0.07);
-        }
-
-        [data-testid="stExpander"] {
-            background: rgba(255, 255, 255, 0.72);
-            backdrop-filter: blur(10px);
-            border: 1px solid rgba(139, 92, 246, 0.22);
-            border-radius: 16px;
-        }
-
-        hr {
-            border-color: rgba(124, 58, 237, 0.18) !important;
-        }
-        </style>
-        """,
-        unsafe_allow_html=True,
-    )
-
-
-def render_hero_banner(role_label: str, menu_label: str, total_db: int, total_rekap: int, total_bayar: int, now_dt: datetime):
-    jam_wib = now_dt.strftime("%d %b %Y • %H:%M WIB")
-    st.markdown(
-        f"""
-        <div class="holo-hero">
-            <div>
-                <p class="holo-hero-title">Pratama Course • Ruang Kerja {role_label}</p>
-                <p class="holo-hero-sub">Menu aktif: <strong>{menu_label}</strong> • Waktu sistem: <strong>{jam_wib}</strong></p>
-            </div>
-            <div class="holo-pills">
-                <span class="holo-pill">Database: {total_db} orang</span>
-                <span class="holo-pill">Presensi: {total_rekap} catatan</span>
-                <span class="holo-pill">Pembayaran: {total_bayar} bukti</span>
-            </div>
-        </div>
-        """,
-        unsafe_allow_html=True,
-    )
-
-
-terapkan_tema_holographic()
-
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 FOTO_DB_DIR = os.path.join(BASE_DIR, "Siswa Les")
 LOG_DIR = os.path.join(BASE_DIR, "log_presensi")
@@ -299,6 +38,7 @@ E_RAPORT_PATH = os.path.join(LOG_DIR, "e_raport_pratama_course.json")
 KEUANGAN_TUTOR_PATH = os.path.join(LOG_DIR, "keuangan_tutor_pratama_course.json")
 KONTAK_ORTU_PATH = os.path.join(LOG_DIR, "kontak_ortu.json")
 KEUANGAN_CFG_PATH = os.path.join(LOG_DIR, "keuangan_config.json")
+AKUN_TUTOR_PATH = os.path.join(LOG_DIR, "akun_tutor.json")
 BUKTI_BAYAR_DIR = os.path.join(LOG_DIR, "bukti_pembayaran")
 KEUANGAN_CSV_PATH = os.path.join(LOG_DIR, "rekap_keuangan.csv")
 
@@ -327,135 +67,6 @@ AREA_KOORDINAT_TUTOR_MAP = {
     ],
 }
 
-
-def titik_di_dalam_poligon(lat: float, lon: float, polygon: list) -> bool:
-    """Mengecek apakah koordinat (lat, lon) berada di dalam atau tepat di sisi poligon."""
-    if lat is None or lon is None or not polygon or len(polygon) < 3:
-        return False
-
-    x = float(lon)
-    y = float(lat)
-    inside = False
-    n = len(polygon)
-
-    for i in range(n):
-        lat1, lon1 = polygon[i]
-        lat2, lon2 = polygon[(i + 1) % n]
-        x1, y1 = float(lon1), float(lat1)
-        x2, y2 = float(lon2), float(lat2)
-
-        cross = (x - x1) * (y2 - y1) - (y - y1) * (x2 - x1)
-        if abs(cross) < 1e-12:
-            dot = (x - x1) * (x2 - x1) + (y - y1) * (y2 - y1)
-            sq_len = (x2 - x1) ** 2 + (y2 - y1) ** 2
-            if 0.0 <= dot <= sq_len:
-                return True
-
-        cond_y = (y1 > y) != (y2 > y)
-        if cond_y:
-            x_intersect = x1 + ((y - y1) * (x2 - x1)) / ((y2 - y1) + 1e-18)
-            if x < x_intersect:
-                inside = not inside
-
-    return inside
-
-
-def cek_area_tutor(lat: float, lon: float, pilihan_area: str = "Presensi Area Pratama Course") -> bool:
-    """Mengecek apakah koordinat (lat, lon) berada di dalam area Tutor yang dipilih."""
-    if lat is None or lon is None:
-        return False
-    poly = AREA_KOORDINAT_TUTOR_MAP.get(pilihan_area)
-    if not poly:
-        return False
-    return titik_di_dalam_poligon(lat, lon, poly)
-
-
-def render_komponen_gps_tutor():
-    """Menampilkan widget pembacaan lokasi GPS browser via JavaScript."""
-    html_gps = """
-    <div style="font-family: sans-serif; padding: 9px 12px; border: 1px solid rgba(124, 58, 237, 0.25); border-radius: 12px; background: rgba(255, 255, 255, 0.78);">
-        <div style="display: flex; align-items: center; gap: 10px; flex-wrap: wrap;">
-            <button id="btnAmbilGps" type="button" onclick="ambilLokasiGps()"
-                style="background: linear-gradient(120deg, #3B82F6 0%, #7C3AED 100%); color: white; border: none; padding: 7px 14px; border-radius: 8px; cursor: pointer; font-weight: 600;">
-                Ambil / Perbarui Lokasi GPS
-            </button>
-            <span id="statusGps" style="font-size: 13px; color: #262B4E;">Klik tombol untuk mendeteksi koordinat perangkat...</span>
-        </div>
-        <div id="detailGps" style="font-size: 12px; color: #4338CA; margin-top: 6px;"></div>
-    </div>
-    <script>
-    function kirimKeStreamlit(lat, lon, acc, pesan) {
-        const params = new URLSearchParams(window.parent.location.search);
-        if (lat !== null && lon !== null) {
-            params.set("gps_lat", Number(lat).toFixed(6));
-            params.set("gps_lon", Number(lon).toFixed(6));
-            params.set("gps_acc", acc ? Number(acc).toFixed(1) : "0");
-            params.set("gps_ts", Date.now().toString());
-            const newUrl = window.parent.location.pathname + "?" + params.toString();
-            window.parent.history.replaceState({}, "", newUrl);
-            window.parent.dispatchEvent(new PopStateEvent("popstate"));
-        }
-        const statusEl = document.getElementById("statusGps");
-        const detailEl = document.getElementById("detailGps");
-        if (statusEl) statusEl.innerText = pesan;
-        if (detailEl && lat !== null && lon !== null) {
-            detailEl.innerText = "Koordinat terdeteksi: " + Number(lat).toFixed(6) + ", " + Number(lon).toFixed(6) + (acc ? " (±" + Number(acc).toFixed(1) + "m)" : "");
-        }
-    }
-
-    function ambilLokasiGps() {
-        const statusEl = document.getElementById("statusGps");
-        if (!navigator.geolocation) {
-            if (statusEl) statusEl.innerText = "Browser tidak mendukung Geolocation.";
-            return;
-        }
-        if (statusEl) statusEl.innerText = "Mengambil lokasi GPS...";
-        navigator.geolocation.getCurrentPosition(
-            function(pos) {
-                kirimKeStreamlit(
-                    pos.coords.latitude,
-                    pos.coords.longitude,
-                    pos.coords.accuracy,
-                    "Lokasi GPS berhasil diperbarui."
-                );
-            },
-            function(err) {
-                let msg = "Gagal mengambil lokasi GPS (" + err.message + ").";
-                if (err.code === 1) msg = "Izin lokasi ditolak di browser. Aktifkan izin Location untuk situs ini.";
-                if (err.code === 2) msg = "Sinyal GPS/lokasi tidak tersedia.";
-                if (err.code === 3) msg = "Waktu pengambilan lokasi habis. Coba lagi.";
-                if (statusEl) statusEl.innerText = msg;
-            },
-            { enableHighAccuracy: true, timeout: 12000, maximumAge: 0 }
-        );
-    }
-
-    window.addEventListener("load", function() {
-        setTimeout(ambilLokasiGps, 300);
-    });
-    </script>
-    """
-    components.html(html_gps, height=82)
-
-
-def cari_file_aset(nama_tanpa_ext: str, ekstensi_prioritas: tuple) -> str:
-    for ext in ekstensi_prioritas:
-        kandidat = os.path.join(BASE_DIR, f"{nama_tanpa_ext}{ext}")
-        if os.path.exists(kandidat) and os.path.isfile(kandidat):
-            return kandidat
-    target_lower = nama_tanpa_ext.strip().lower()
-    for fname in os.listdir(BASE_DIR):
-        base, ext = os.path.splitext(fname)
-        if base.strip().lower() == target_lower and ext.lower() in ekstensi_prioritas:
-            penuh = os.path.join(BASE_DIR, fname)
-            if os.path.isfile(penuh):
-                return penuh
-    return os.path.join(BASE_DIR, f"{nama_tanpa_ext}{ekstensi_prioritas[0]}")
-
-
-LOGO_PATH = cari_file_aset("Logo Les", (".jpg", ".jpeg", ".png", ".webp"))
-TTD_PATH = cari_file_aset("Tanda Tangan", (".png", ".jpg", ".jpeg", ".webp"))
-
 os.makedirs(FOTO_DB_DIR, exist_ok=True)
 os.makedirs(LOG_DIR, exist_ok=True)
 os.makedirs(DAFTAR_DIRI_FOTO_DIR, exist_ok=True)
@@ -463,7 +74,6 @@ os.makedirs(BUKTI_BAYAR_DIR, exist_ok=True)
 
 PASSWORD_ROLE = {
     "Siswa": "1234",
-    "Tutor": "4321",
     "Administrator": "040424",
 }
 
@@ -603,6 +213,499 @@ def muat_json_aman(path_file: str, default_val):
 def simpan_json_aman(path_file: str, data):
     with open(path_file, "w", encoding="utf-8") as f:
         json.dump(data, f, indent=2, ensure_ascii=False)
+
+
+def hash_password_tutor(password_polos: str, salt: str) -> str:
+    return hashlib.sha256(f"{salt}:{password_polos}".encode("utf-8")).hexdigest()
+
+
+def muat_akun_tutor() -> dict:
+    data = muat_json_aman(AKUN_TUTOR_PATH, {})
+    return data if isinstance(data, dict) else {}
+
+
+def simpan_akun_tutor(akun_dict: dict):
+    simpan_json_aman(AKUN_TUTOR_PATH, akun_dict)
+
+
+def verifikasi_login_tutor(username_input: str, password_input: str) -> tuple[bool, str, str]:
+    """Memverifikasi username dan password buatan Tutor."""
+    u_key = normalisasi_nama_kunci(username_input)
+    pw_str = str(password_input or "")
+    if not u_key:
+        return False, "", "Masukkan username Tutor terlebih dahulu."
+    if not pw_str:
+        return False, "", "Masukkan password Tutor terlebih dahulu."
+
+    akun_db = muat_akun_tutor()
+    for k, rec in akun_db.items():
+        if not isinstance(rec, dict):
+            continue
+        uname_rec = str(rec.get("username", k)).strip()
+        if normalisasi_nama_kunci(uname_rec) == u_key:
+            salt = str(rec.get("salt", ""))
+            expected_hash = str(rec.get("password_hash", ""))
+            if salt and expected_hash and hash_password_tutor(pw_str, salt) == expected_hash:
+                nama_tampil = str(rec.get("nama_lengkap") or uname_rec).strip()
+                return True, nama_tampil, "Login Tutor berhasil."
+            return False, "", "Password Tutor tidak sesuai."
+
+    return False, "", "Username Tutor belum terdaftar. Buat akun Tutor terlebih dahulu pada tab Buat Akun Tutor."
+
+
+def terapkan_tema_holographic():
+    st.markdown(
+        """
+        <style>
+        :root {
+            --bg-base: #ECE8FF;
+            --bg-grad: linear-gradient(125deg, #E0F2FE 0%, #EDE9FE 48%, #FCE7F3 100%);
+            --surface-card: rgba(255, 255, 255, 0.78);
+            --surface-card-hover: rgba(255, 255, 255, 0.90);
+            --surface-sidebar: linear-gradient(180deg, rgba(238, 246, 255, 0.92) 0%, rgba(243, 234, 255, 0.92) 54%, rgba(254, 235, 248, 0.92) 100%);
+            --surface-input: rgba(255, 255, 255, 0.92);
+            --surface-pill: rgba(255, 255, 255, 0.88);
+            --text-primary: #18203A;
+            --text-secondary: #464E74;
+            --text-heading: #232952;
+            --text-accent: #312E81;
+            --title-grad: linear-gradient(90deg, #1D4ED8 0%, #6D28D9 52%, #C026D3 100%);
+            --border-soft: rgba(139, 92, 246, 0.24);
+            --border-strong: rgba(168, 85, 247, 0.42);
+            --shadow-soft: 0 8px 24px rgba(99, 102, 241, 0.10);
+        }
+
+        @media (prefers-color-scheme: dark) {
+            :root {
+                --bg-base: #121024;
+                --bg-grad: linear-gradient(130deg, #0F172A 0%, #1E1638 52%, #2A1229 100%);
+                --surface-card: rgba(24, 21, 48, 0.76);
+                --surface-card-hover: rgba(32, 28, 64, 0.88);
+                --surface-sidebar: linear-gradient(180deg, rgba(16, 20, 42, 0.94) 0%, rgba(26, 18, 52, 0.94) 55%, rgba(36, 16, 42, 0.94) 100%);
+                --surface-input: rgba(30, 27, 58, 0.90);
+                --surface-pill: rgba(35, 31, 68, 0.88);
+                --text-primary: #F3F4FF;
+                --text-secondary: #C7CBE8;
+                --text-heading: #FFFFFF;
+                --text-accent: #DDD6FE;
+                --title-grad: linear-gradient(90deg, #7DD3FC 0%, #C4B5FD 52%, #F9A8D4 100%);
+                --border-soft: rgba(167, 139, 250, 0.28);
+                --border-strong: rgba(244, 114, 182, 0.45);
+                --shadow-soft: 0 10px 28px rgba(4, 6, 20, 0.45);
+            }
+        }
+
+        @keyframes holoShift {
+            0% { background-position: 0% 50%, 100% 20%, 50% 100%, 0% 50%; }
+            50% { background-position: 85% 30%, 15% 75%, 60% 10%, 100% 50%; }
+            100% { background-position: 0% 50%, 100% 20%, 50% 100%, 0% 50%; }
+        }
+
+        @keyframes barFlow {
+            0% { background-position: 0% 50%; }
+            100% { background-position: 200% 50%; }
+        }
+
+        .stApp {
+            background-color: var(--bg-base);
+            background-image:
+                radial-gradient(circle at 14% 18%, rgba(56, 189, 248, 0.34) 0%, transparent 45%),
+                radial-gradient(circle at 86% 22%, rgba(244, 114, 182, 0.34) 0%, transparent 46%),
+                radial-gradient(circle at 52% 88%, rgba(139, 92, 246, 0.34) 0%, transparent 50%),
+                var(--bg-grad);
+            background-size: 160% 160%, 160% 160%, 160% 160%, 220% 220%;
+            animation: holoShift 18s ease-in-out infinite;
+            color: var(--text-primary);
+        }
+
+        .stApp::before {
+            content: "";
+            position: fixed;
+            top: 0;
+            left: 0;
+            right: 0;
+            height: 4px;
+            background: linear-gradient(90deg, #38BDF8, #818CF8, #E879F9, #60A5FA, #38BDF8);
+            background-size: 200% 100%;
+            animation: barFlow 7s linear infinite;
+            z-index: 9999;
+            pointer-events: none;
+        }
+
+        .stApp p,
+        .stApp label,
+        .stApp span,
+        .stApp li,
+        .stMarkdown,
+        [data-testid="stMarkdownContainer"] p,
+        [data-testid="stMarkdownContainer"] li {
+            color: var(--text-primary);
+        }
+
+        [data-testid="stCaptionContainer"],
+        [data-testid="stCaptionContainer"] * {
+            color: var(--text-secondary) !important;
+        }
+
+        [data-testid="stHeader"] {
+            background: var(--surface-card);
+            backdrop-filter: blur(12px);
+            border-bottom: 1px solid var(--border-soft);
+        }
+
+        [data-testid="stSidebar"] {
+            background: var(--surface-sidebar);
+            backdrop-filter: blur(16px);
+            border-right: 1px solid var(--border-soft);
+        }
+
+        [data-testid="stSidebar"] [data-testid="stMarkdownContainer"] p,
+        [data-testid="stSidebar"] label,
+        [data-testid="stSidebar"] span {
+            color: var(--text-primary);
+        }
+
+        .holo-hero {
+            display: flex;
+            flex-wrap: wrap;
+            justify-content: space-between;
+            align-items: center;
+            gap: 12px;
+            padding: 14px 18px;
+            margin-bottom: 14px;
+            border-radius: 18px;
+            background: var(--surface-card);
+            backdrop-filter: blur(14px);
+            border: 1px solid var(--border-soft);
+            box-shadow: var(--shadow-soft);
+        }
+
+        .holo-hero-title {
+            font-size: 15px;
+            font-weight: 700;
+            color: var(--text-heading) !important;
+            margin: 0;
+        }
+
+        .holo-hero-sub {
+            font-size: 12.5px;
+            color: var(--text-secondary) !important;
+            margin: 2px 0 0 0;
+        }
+
+        .holo-welcome {
+            padding: 14px 16px;
+            margin-bottom: 14px;
+            border-radius: 16px;
+            background: var(--surface-pill);
+            border: 1px solid var(--border-soft);
+        }
+
+        .holo-welcome-title {
+            font-size: 14px;
+            font-weight: 700;
+            color: var(--text-heading) !important;
+            margin: 0 0 4px 0;
+        }
+
+        .holo-welcome-text {
+            font-size: 13px;
+            line-height: 1.5;
+            color: var(--text-secondary) !important;
+            margin: 0;
+        }
+
+        h1 {
+            background: var(--title-grad);
+            -webkit-background-clip: text;
+            -webkit-text-fill-color: transparent;
+            font-weight: 750 !important;
+            letter-spacing: -0.02em;
+        }
+
+        h2, h3 {
+            color: var(--text-heading) !important;
+            font-weight: 650 !important;
+        }
+
+        [data-testid="stVerticalBlockBorderWrapper"] {
+            background: var(--surface-card) !important;
+            backdrop-filter: blur(14px);
+            border: 1px solid var(--border-soft) !important;
+            border-radius: 18px !important;
+            box-shadow: var(--shadow-soft);
+            transition: transform 0.18s ease, box-shadow 0.18s ease, border-color 0.18s ease;
+        }
+
+        [data-testid="stVerticalBlockBorderWrapper"]:hover {
+            transform: translateY(-2px);
+            border-color: var(--border-strong) !important;
+            background: var(--surface-card-hover) !important;
+        }
+
+        [data-testid="stMetric"] {
+            background: var(--surface-pill);
+            border: 1px solid var(--border-soft);
+            border-radius: 16px;
+            padding: 12px 14px;
+            box-shadow: var(--shadow-soft);
+            transition: transform 0.16s ease, box-shadow 0.16s ease;
+        }
+
+        [data-testid="stMetric"]:hover {
+            transform: translateY(-2px);
+        }
+
+        [data-testid="stMetricLabel"],
+        [data-testid="stMetricLabel"] * {
+            color: var(--text-secondary) !important;
+        }
+
+        [data-testid="stMetricValue"],
+        [data-testid="stMetricValue"] * {
+            color: var(--text-heading) !important;
+            font-weight: 750 !important;
+        }
+
+        .stButton > button[kind="primary"],
+        .stDownloadButton > button[kind="primary"],
+        .stFormSubmitButton > button[kind="primary"] {
+            background: linear-gradient(120deg, #2563EB 0%, #7C3AED 55%, #DB2777 100%) !important;
+            background-size: 160% 160% !important;
+            color: #FFFFFF !important;
+            border: none !important;
+            border-radius: 12px !important;
+            font-weight: 650 !important;
+            box-shadow: 0 6px 18px rgba(124, 58, 237, 0.28);
+            transition: transform 0.15s ease, box-shadow 0.15s ease, filter 0.15s ease;
+        }
+
+        .stButton > button[kind="primary"]:hover,
+        .stDownloadButton > button[kind="primary"]:hover,
+        .stFormSubmitButton > button[kind="primary"]:hover {
+            transform: translateY(-1.5px) scale(1.01);
+            box-shadow: 0 10px 24px rgba(124, 58, 237, 0.38);
+            filter: brightness(1.05);
+        }
+
+        .stButton > button[kind="secondary"],
+        .stDownloadButton > button[kind="secondary"] {
+            background: var(--surface-pill) !important;
+            color: var(--text-accent) !important;
+            border: 1px solid var(--border-soft) !important;
+            border-radius: 12px !important;
+            font-weight: 600 !important;
+            transition: transform 0.15s ease, background-color 0.15s ease;
+        }
+
+        .stButton > button[kind="secondary"]:hover,
+        .stDownloadButton > button[kind="secondary"]:hover {
+            transform: translateY(-1px);
+            border-color: var(--border-strong) !important;
+        }
+
+        .stTextInput input,
+        .stTextArea textarea,
+        .stNumberInput input,
+        [data-baseweb="select"] > div {
+            background-color: var(--surface-input) !important;
+            color: var(--text-primary) !important;
+            border-radius: 11px !important;
+            transition: border-color 0.15s ease, box-shadow 0.15s ease;
+        }
+
+        .stTextInput input::placeholder,
+        .stTextArea textarea::placeholder {
+            color: var(--text-secondary) !important;
+            opacity: 0.8;
+        }
+
+        .stTextInput input:focus,
+        .stTextArea textarea:focus,
+        .stNumberInput input:focus {
+            border-color: #7C3AED !important;
+            box-shadow: 0 0 0 3px rgba(124, 58, 237, 0.20) !important;
+        }
+
+        button[data-baseweb="tab"] {
+            color: var(--text-secondary) !important;
+            border-radius: 12px 12px 0 0 !important;
+            font-weight: 600 !important;
+        }
+
+        button[data-baseweb="tab"][aria-selected="true"] {
+            color: var(--text-heading) !important;
+        }
+
+        [data-testid="stDataFrame"] {
+            background: var(--surface-card);
+            border-radius: 16px;
+            padding: 6px;
+            border: 1px solid var(--border-soft);
+        }
+
+        [data-testid="stExpander"] {
+            background: var(--surface-card);
+            backdrop-filter: blur(10px);
+            border: 1px solid var(--border-soft);
+            border-radius: 16px;
+        }
+
+        hr {
+            border-color: var(--border-soft) !important;
+        }
+        </style>
+        """,
+        unsafe_allow_html=True,
+    )
+
+
+def render_hero_banner(role_label: str, user_display: str, menu_label: str, now_dt: datetime):
+    jam_wib = now_dt.strftime("%d %b %Y • %H:%M WIB")
+    identitas_teks = f"{role_label} ({user_display})" if user_display and user_display != role_label else role_label
+    st.markdown(
+        f"""
+        <div class="holo-hero">
+            <div>
+                <p class="holo-hero-title">Pratama Course • Ruang Kerja {identitas_teks}</p>
+                <p class="holo-hero-sub">Menu aktif: <strong>{menu_label}</strong> • Waktu sistem: <strong>{jam_wib}</strong></p>
+            </div>
+        </div>
+        """,
+        unsafe_allow_html=True,
+    )
+
+
+terapkan_tema_holographic()
+
+
+def titik_di_dalam_poligon(lat: float, lon: float, polygon: list) -> bool:
+    """Mengecek apakah koordinat (lat, lon) berada di dalam atau tepat di sisi poligon."""
+    if lat is None or lon is None or not polygon or len(polygon) < 3:
+        return False
+
+    x = float(lon)
+    y = float(lat)
+    inside = False
+    n = len(polygon)
+
+    for i in range(n):
+        lat1, lon1 = polygon[i]
+        lat2, lon2 = polygon[(i + 1) % n]
+        x1, y1 = float(lon1), float(lat1)
+        x2, y2 = float(lon2), float(lat2)
+
+        cross = (x - x1) * (y2 - y1) - (y - y1) * (x2 - x1)
+        if abs(cross) < 1e-12:
+            dot = (x - x1) * (x2 - x1) + (y - y1) * (y2 - y1)
+            sq_len = (x2 - x1) ** 2 + (y2 - y1) ** 2
+            if 0.0 <= dot <= sq_len:
+                return True
+
+        cond_y = (y1 > y) != (y2 > y)
+        if cond_y:
+            x_intersect = x1 + ((y - y1) * (x2 - x1)) / ((y2 - y1) + 1e-18)
+            if x < x_intersect:
+                inside = not inside
+
+    return inside
+
+
+def cek_area_tutor(lat: float, lon: float, pilihan_area: str = "Presensi Area Pratama Course") -> bool:
+    """Mengecek apakah koordinat (lat, lon) berada di dalam area Tutor yang dipilih."""
+    if lat is None or lon is None:
+        return False
+    poly = AREA_KOORDINAT_TUTOR_MAP.get(pilihan_area)
+    if not poly:
+        return False
+    return titik_di_dalam_poligon(lat, lon, poly)
+
+
+def render_komponen_gps_tutor():
+    """Menampilkan widget pembacaan lokasi GPS browser via JavaScript."""
+    html_gps = """
+    <div style="font-family: sans-serif; padding: 9px 12px; border: 1px solid rgba(124, 58, 237, 0.28); border-radius: 12px; background: rgba(124, 58, 237, 0.08);">
+        <div style="display: flex; align-items: center; gap: 10px; flex-wrap: wrap;">
+            <button id="btnAmbilGps" type="button" onclick="ambilLokasiGps()"
+                style="background: linear-gradient(120deg, #3B82F6 0%, #7C3AED 100%); color: white; border: none; padding: 7px 14px; border-radius: 8px; cursor: pointer; font-weight: 600;">
+                Ambil / Perbarui Lokasi GPS
+            </button>
+            <span id="statusGps" style="font-size: 13px; color: inherit;">Klik tombol untuk mendeteksi koordinat perangkat...</span>
+        </div>
+        <div id="detailGps" style="font-size: 12px; opacity: 0.88; margin-top: 6px;"></div>
+    </div>
+    <script>
+    function kirimKeStreamlit(lat, lon, acc, pesan) {
+        const params = new URLSearchParams(window.parent.location.search);
+        if (lat !== null && lon !== null) {
+            params.set("gps_lat", Number(lat).toFixed(6));
+            params.set("gps_lon", Number(lon).toFixed(6));
+            params.set("gps_acc", acc ? Number(acc).toFixed(1) : "0");
+            params.set("gps_ts", Date.now().toString());
+            const newUrl = window.parent.location.pathname + "?" + params.toString();
+            window.parent.history.replaceState({}, "", newUrl);
+            window.parent.dispatchEvent(new PopStateEvent("popstate"));
+        }
+        const statusEl = document.getElementById("statusGps");
+        const detailEl = document.getElementById("detailGps");
+        if (statusEl) statusEl.innerText = pesan;
+        if (detailEl && lat !== null && lon !== null) {
+            detailEl.innerText = "Koordinat terdeteksi: " + Number(lat).toFixed(6) + ", " + Number(lon).toFixed(6) + (acc ? " (±" + Number(acc).toFixed(1) + "m)" : "");
+        }
+    }
+
+    function ambilLokasiGps() {
+        const statusEl = document.getElementById("statusGps");
+        if (!navigator.geolocation) {
+            if (statusEl) statusEl.innerText = "Browser tidak mendukung Geolocation.";
+            return;
+        }
+        if (statusEl) statusEl.innerText = "Mengambil lokasi GPS...";
+        navigator.geolocation.getCurrentPosition(
+            function(pos) {
+                kirimKeStreamlit(
+                    pos.coords.latitude,
+                    pos.coords.longitude,
+                    pos.coords.accuracy,
+                    "Lokasi GPS berhasil diperbarui."
+                );
+            },
+            function(err) {
+                let msg = "Gagal mengambil lokasi GPS (" + err.message + ").";
+                if (err.code === 1) msg = "Izin lokasi ditolak di browser. Aktifkan izin Location untuk situs ini.";
+                if (err.code === 2) msg = "Sinyal GPS/lokasi tidak tersedia.";
+                if (err.code === 3) msg = "Waktu pengambilan lokasi habis. Coba lagi.";
+                if (statusEl) statusEl.innerText = msg;
+            },
+            { enableHighAccuracy: true, timeout: 12000, maximumAge: 0 }
+        );
+    }
+
+    window.addEventListener("load", function() {
+        setTimeout(ambilLokasiGps, 300);
+    });
+    </script>
+    """
+    components.html(html_gps, height=82)
+
+
+def cari_file_aset(nama_tanpa_ext: str, ekstensi_prioritas: tuple) -> str:
+    for ext in ekstensi_prioritas:
+        kandidat = os.path.join(BASE_DIR, f"{nama_tanpa_ext}{ext}")
+        if os.path.exists(kandidat) and os.path.isfile(kandidat):
+            return kandidat
+    target_lower = nama_tanpa_ext.strip().lower()
+    for fname in os.listdir(BASE_DIR):
+        base, ext = os.path.splitext(fname)
+        if base.strip().lower() == target_lower and ext.lower() in ekstensi_prioritas:
+            penuh = os.path.join(BASE_DIR, fname)
+            if os.path.isfile(penuh):
+                return penuh
+    return os.path.join(BASE_DIR, f"{nama_tanpa_ext}{ekstensi_prioritas[0]}")
+
+
+LOGO_PATH = cari_file_aset("Logo Les", (".jpg", ".jpeg", ".png", ".webp"))
+TTD_PATH = cari_file_aset("Tanda Tangan", (".png", ".jpg", ".jpeg", ".webp"))
 
 
 def muat_db_daftar_diri() -> dict:
@@ -2084,6 +2187,8 @@ if "logged_in" not in st.session_state:
     st.session_state.logged_in = False
 if "user_role" not in st.session_state:
     st.session_state.user_role = None
+if "user_display" not in st.session_state:
+    st.session_state.user_display = ""
 if "pendaftaran_sukses" not in st.session_state:
     st.session_state.pendaftaran_sukses = None
 if "buka_popup_daftar" not in st.session_state:
@@ -2108,16 +2213,30 @@ if "gps_lat" in q_params and "gps_lon" in q_params:
         pass
 
 if not st.session_state.logged_in:
-    _, col_awal, _ = st.columns([0.55, 1.9, 0.55])
+    _, col_awal, _ = st.columns([0.45, 2.1, 0.45])
     with col_awal:
         with st.container(border=True):
             if os.path.exists(LOGO_PATH):
-                st.image(LOGO_PATH, width=130)
+                st.image(LOGO_PATH, width=120)
             st.title("Pratama Course")
-            st.caption("Silakan **Log in** atau **Daftar Menjadi Siswa Pratama Course**.")
 
-            tab_login, tab_daftar = st.tabs([
+            st.markdown(
+                """
+                <div class="holo-welcome">
+                    <p class="holo-welcome-title">Selamat Datang di Pratama Course</p>
+                    <p class="holo-welcome-text">
+                        Halo! Selamat datang bagi <strong>pengunjung, calon siswa, tutor, dan keluarga besar Pratama Course</strong>.
+                        Platform ini mendukung pencatatan presensi kamera, pendaftaran siswa baru, pembuatan akun &amp; login tutor,
+                        laporan perkembangan belajar (E-Raport), serta administrasi keuangan dengan nyaman di perangkat HP maupun desktop.
+                    </p>
+                </div>
+                """,
+                unsafe_allow_html=True,
+            )
+
+            tab_login, tab_buat_tutor, tab_daftar = st.tabs([
                 "Log in",
+                "Buat Akun Tutor",
                 "Daftar Menjadi Siswa Pratama Course"
             ])
 
@@ -2128,20 +2247,141 @@ if not st.session_state.logged_in:
                     options=["Siswa", "Tutor", "Administrator"],
                     key="login_role_select"
                 )
-                password_input = st.text_input(
-                    "Password",
-                    type="password",
-                    placeholder="Masukkan password...",
-                    key="login_password_input"
-                )
 
-                if st.button("Masuk", type="primary", width="stretch", key="btn_masuk_login"):
-                    if password_input == PASSWORD_ROLE.get(role_pilih):
-                        st.session_state.logged_in = True
-                        st.session_state.user_role = role_pilih
-                        st.rerun()
+                if role_pilih == "Tutor":
+                    st.caption("Tutor masuk menggunakan **Username** dan **Password** yang telah dibuat pada tab **Buat Akun Tutor**.")
+                    username_tutor_login = st.text_input(
+                        "Username Tutor",
+                        placeholder="Masukkan username Tutor...",
+                        key="login_tutor_username"
+                    )
+                    password_tutor_login = st.text_input(
+                        "Password Tutor",
+                        type="password",
+                        placeholder="Masukkan password Tutor...",
+                        key="login_tutor_password"
+                    )
+                    if st.button("Masuk sebagai Tutor", type="primary", width="stretch", key="btn_masuk_tutor"):
+                        ok_tutor, nama_tutor_login, pesan_tutor = verifikasi_login_tutor(
+                            username_tutor_login, password_tutor_login
+                        )
+                        if ok_tutor:
+                            st.session_state.logged_in = True
+                            st.session_state.user_role = "Tutor"
+                            st.session_state.user_display = nama_tutor_login
+                            st.rerun()
+                        else:
+                            st.error(pesan_tutor)
+                else:
+                    password_input = st.text_input(
+                        "Password",
+                        type="password",
+                        placeholder="Masukkan password...",
+                        key="login_password_input"
+                    )
+
+                    if st.button("Masuk", type="primary", width="stretch", key="btn_masuk_login"):
+                        if password_input == PASSWORD_ROLE.get(role_pilih):
+                            st.session_state.logged_in = True
+                            st.session_state.user_role = role_pilih
+                            st.session_state.user_display = role_pilih
+                            st.rerun()
+                        else:
+                            st.error("Password salah untuk peran yang dipilih.")
+
+            with tab_buat_tutor:
+                st.subheader("Buat Akun Tutor")
+                st.caption(
+                    "Silakan buat **Username** dan **Password** Anda sendiri (minimal 4 karakter). "
+                    "Setelah tersimpan, gunakan kredensial ini pada tab **Log in** dengan peran **Tutor**."
+                )
+                akun_tutor_tersimpan = muat_akun_tutor()
+
+                with st.form("form_buat_akun_tutor", clear_on_submit=True):
+                    nama_lengkap_tutor = st.text_input(
+                        "Nama Lengkap Tutor",
+                        placeholder="Contoh: Amalia Rahmawati"
+                    )
+                    username_tutor_baru = st.text_input(
+                        "Username Tutor",
+                        placeholder="Contoh: amalia_tutor"
+                    )
+                    c_pw1, c_pw2 = st.columns(2)
+                    with c_pw1:
+                        pw_tutor_baru = st.text_input(
+                            "Buat Password",
+                            type="password",
+                            placeholder="Minimal 4 karakter..."
+                        )
+                    with c_pw2:
+                        pw_tutor_konfirmasi = st.text_input(
+                            "Ulangi Password",
+                            type="password",
+                            placeholder="Ketik ulang password..."
+                        )
+
+                    submit_buat_tutor = st.form_submit_button(
+                        "Simpan Akun Tutor",
+                        type="primary",
+                        width="stretch"
+                    )
+
+                if submit_buat_tutor:
+                    nama_t_bersih = " ".join(str(nama_lengkap_tutor or "").strip().split())
+                    uname_bersih = " ".join(str(username_tutor_baru or "").strip().split())
+                    uname_kunci = normalisasi_nama_kunci(uname_bersih)
+
+                    if not nama_t_bersih:
+                        st.error("Nama Lengkap Tutor wajib diisi.")
+                    elif not uname_kunci:
+                        st.error("Username Tutor wajib diisi.")
+                    elif len(pw_tutor_baru or "") < 4:
+                        st.error("Password minimal 4 karakter.")
+                    elif pw_tutor_baru != pw_tutor_konfirmasi:
+                        st.error("Konfirmasi password tidak sama.")
                     else:
-                        st.error("Password salah untuk peran yang dipilih.")
+                        sudah_ada = any(
+                            normalisasi_nama_kunci(rec.get("username", k)) == uname_kunci
+                            for k, rec in akun_tutor_tersimpan.items()
+                            if isinstance(rec, dict)
+                        )
+                        if sudah_ada:
+                            st.error(f"Username **`{uname_bersih}`** sudah digunakan. Silakan pilih username lain.")
+                        else:
+                            salt_baru = os.urandom(8).hex()
+                            pw_hash_baru = hash_password_tutor(pw_tutor_baru, salt_baru)
+                            now_t = waktu_wib_sekarang()
+                            akun_tutor_tersimpan[uname_bersih] = {
+                                "username": uname_bersih,
+                                "nama_lengkap": nama_t_bersih,
+                                "salt": salt_baru,
+                                "password_hash": pw_hash_baru,
+                                "dibuat_wib": now_t.strftime("%Y-%m-%d %H:%M:%S")
+                            }
+                            simpan_akun_tutor(akun_tutor_tersimpan)
+
+                            db_dd_t = muat_db_daftar_diri()
+                            if nama_t_bersih not in db_dd_t:
+                                db_dd_t[nama_t_bersih] = {
+                                    "nama": nama_t_bersih,
+                                    "jenis_kelas": "Tutor",
+                                    "foto_path": ""
+                                }
+                                simpan_db_daftar_diri(db_dd_t)
+
+                            st.success(
+                                f"Akun Tutor untuk **{nama_t_bersih}** dengan username **`{uname_bersih}`** berhasil dibuat! "
+                                "Silakan buka tab **Log in**, pilih **Tutor**, lalu masuk memakai username dan password Anda."
+                            )
+
+                if akun_tutor_tersimpan:
+                    daftar_uname_t = [
+                        str(rec.get("username", k)).strip()
+                        for k, rec in akun_tutor_tersimpan.items()
+                        if isinstance(rec, dict)
+                    ]
+                    if daftar_uname_t:
+                        st.caption(f"Username Tutor terdaftar: {', '.join(f'`{u}`' for u in daftar_uname_t)}")
 
             with tab_daftar:
                 st.subheader("Daftar Menjadi Siswa Pratama Course")
@@ -2301,6 +2541,7 @@ if not st.session_state.logged_in:
     st.stop()
 
 role_aktif = st.session_state.user_role
+user_display = st.session_state.user_display or role_aktif
 if role_aktif == "Siswa":
     menu_tersedia = ["Presensi", "Keuangan", "Laporan Pembelajaran"]
 elif role_aktif == "Tutor":
@@ -2311,10 +2552,13 @@ else:
 if os.path.exists(LOGO_PATH):
     st.sidebar.image(LOGO_PATH, width="stretch")
 
-st.sidebar.success(f"Login sebagai: **{role_aktif}**")
+st.sidebar.success(
+    f"Login sebagai: **{role_aktif}**" + (f" — **{user_display}**" if user_display and user_display != role_aktif else "")
+)
 if st.sidebar.button("Logout", type="secondary", width="stretch"):
     st.session_state.logged_in = False
     st.session_state.user_role = None
+    st.session_state.user_display = ""
     st.session_state.last_result = None
     st.session_state.last_hash = None
     st.rerun()
@@ -2358,10 +2602,8 @@ df_keuangan = muat_df_keuangan_aman()
 
 render_hero_banner(
     role_label=role_aktif,
+    user_display=user_display,
     menu_label=menu_aktif,
-    total_db=len(daftar_nama_siswa),
-    total_rekap=len(df_rekap),
-    total_bayar=len(df_keuangan),
     now_dt=waktu_wib_sekarang()
 )
 
@@ -2424,10 +2666,12 @@ elif menu_aktif == "Apresiasi":
     db_dd_apr = muat_db_daftar_diri()
     keu_tutor_db = muat_keuangan_tutor()
 
-    kandidat_tutor_apr = [
-        n for n in sorted(list(db_dd_apr.keys()))
-        if db_dd_apr[n].get("jenis_kelas", "Reguler") == "Tutor"
-    ]
+    kandidat_tutor_apr = []
+    if user_display and user_display != "Tutor":
+        kandidat_tutor_apr.append(user_display)
+    for n in sorted(list(db_dd_apr.keys())):
+        if db_dd_apr[n].get("jenis_kelas", "Reguler") == "Tutor" and n not in kandidat_tutor_apr:
+            kandidat_tutor_apr.append(n)
     for v_t in keu_tutor_db.values():
         if isinstance(v_t, dict):
             nm_t = str(v_t.get("nama_tutor", "")).strip()
@@ -2970,9 +3214,10 @@ elif menu_aktif == "E-Raport Pratama Course":
             key="raport_tgl_date"
         )
         tanggal_raport_str = tanggal_raport_date.strftime("%d/%m/%Y")
+        default_tutor_raport = user_display if (role_aktif == "Tutor" and user_display != "Tutor") else ("Amalia Rahmawati" if role_aktif == "Tutor" else "")
         nama_tutor_raport = st.text_input(
             "Nama Tutor yang Mengisi",
-            value="Amalia Rahmawati" if role_aktif == "Tutor" else "",
+            value=default_tutor_raport,
             placeholder="Contoh: Amalia Rahmawati",
             key="raport_nama_tutor"
         )
