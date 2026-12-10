@@ -26,9 +26,10 @@ st.set_page_config(
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 FOTO_DB_DIR = os.path.join(BASE_DIR, "Siswa Les")
-DB_META_PATH = os.path.join(FOTO_DB_DIR, "database_siswa.json")
 LOG_DIR = os.path.join(BASE_DIR, "log_presensi")
 CSV_PATH = os.path.join(LOG_DIR, "rekap_presensi.csv")
+DAFTAR_DIRI_DB_PATH = os.path.join(LOG_DIR, "database_daftar_diri.json")
+DAFTAR_DIRI_FOTO_DIR = os.path.join(LOG_DIR, "foto_daftar_diri")
 KONTAK_ORTU_PATH = os.path.join(LOG_DIR, "kontak_ortu.json")
 KEUANGAN_CFG_PATH = os.path.join(LOG_DIR, "keuangan_config.json")
 BUKTI_BAYAR_DIR = os.path.join(LOG_DIR, "bukti_pembayaran")
@@ -37,6 +38,7 @@ LOGO_PATH = os.path.join(BASE_DIR, "Logo Les.jpg")
 
 os.makedirs(FOTO_DB_DIR, exist_ok=True)
 os.makedirs(LOG_DIR, exist_ok=True)
+os.makedirs(DAFTAR_DIRI_FOTO_DIR, exist_ok=True)
 os.makedirs(BUKTI_BAYAR_DIR, exist_ok=True)
 
 JENIS_KELAS_OPSI = ["Reguler", "Private", "Door to door"]
@@ -98,12 +100,28 @@ def simpan_json_aman(path_file: str, data):
         json.dump(data, f, indent=2, ensure_ascii=False)
 
 
-def muat_metadata_db() -> dict:
-    return muat_json_aman(DB_META_PATH, {})
+def muat_db_daftar_diri() -> dict:
+    """Membaca database khusus menu Daftar Diri (terpisah dari database Siswa Les)."""
+    data = muat_json_aman(DAFTAR_DIRI_DB_PATH, {})
+    bersih = {}
+    for k, v in data.items():
+        if isinstance(v, dict):
+            nama_v = str(v.get("nama", k)).strip()
+            kls_v = str(v.get("jenis_kelas", "Reguler")).strip()
+            if kls_v not in JENIS_KELAS_OPSI:
+                kls_v = "Reguler"
+            foto_v = str(v.get("foto_path", "")).strip()
+            if nama_v:
+                bersih[nama_v] = {
+                    "nama": nama_v,
+                    "jenis_kelas": kls_v,
+                    "foto_path": foto_v
+                }
+    return bersih
 
 
-def simpan_metadata_db(meta: dict):
-    simpan_json_aman(DB_META_PATH, meta)
+def simpan_db_daftar_diri(db_daftar: dict):
+    simpan_json_aman(DAFTAR_DIRI_DB_PATH, db_daftar)
 
 
 def muat_kontak_ortu() -> dict:
@@ -128,10 +146,6 @@ def muat_cfg_keuangan() -> dict:
     merged = dict(default_cfg)
     merged.update(loaded)
     return merged
-
-
-def simpan_cfg_keuangan(cfg: dict):
-    simpan_json_aman(KEUANGAN_CFG_PATH, cfg)
 
 
 def format_wa_internasional(no_hp: str) -> str:
@@ -359,8 +373,6 @@ def hapus_database_nama_sama(folder_db: str, nama_target: str) -> bool:
     ada_diganti = False
 
     for entri in os.listdir(folder_db):
-        if entri == os.path.basename(DB_META_PATH):
-            continue
         penuh = os.path.join(folder_db, entri)
         if os.path.isdir(penuh):
             if normalisasi_nama_kunci(entri) == kunci_target:
@@ -374,12 +386,22 @@ def hapus_database_nama_sama(folder_db: str, nama_target: str) -> bool:
                 except OSError:
                     pass
 
-    meta = muat_metadata_db()
-    keys_hapus = [k for k in meta if normalisasi_nama_kunci(k) == kunci_target]
-    if keys_hapus:
-        for k in keys_hapus:
-            del meta[k]
-        simpan_metadata_db(meta)
+    # Hapus juga foto & entri lama di database Daftar Diri jika nama sama
+    for f_dd in os.listdir(DAFTAR_DIRI_FOTO_DIR):
+        p_dd = os.path.join(DAFTAR_DIRI_FOTO_DIR, f_dd)
+        if os.path.isfile(p_dd) and normalisasi_nama_kunci(ekstrak_nama_dari_item(f_dd)) == kunci_target:
+            try:
+                os.remove(p_dd)
+                ada_diganti = True
+            except OSError:
+                pass
+
+    db_dd = muat_db_daftar_diri()
+    keys_dd = [k for k in db_dd if normalisasi_nama_kunci(k) == kunci_target]
+    if keys_dd:
+        for k in keys_dd:
+            del db_dd[k]
+        simpan_db_daftar_diri(db_dd)
         ada_diganti = True
 
     return ada_diganti
@@ -395,18 +417,24 @@ def reset_seluruh_database(folder_db: str):
                 os.remove(penuh)
             except OSError:
                 pass
-    simpan_metadata_db({})
+
+    for f_dd in os.listdir(DAFTAR_DIRI_FOTO_DIR):
+        p_dd = os.path.join(DAFTAR_DIRI_FOTO_DIR, f_dd)
+        if os.path.isfile(p_dd):
+            try:
+                os.remove(p_dd)
+            except OSError:
+                pass
+    simpan_db_daftar_diri({})
 
 
 def kumpul_sampel_database(folder_db: str):
     ekstensi_valid = (".jpg", ".jpeg", ".png", ".webp")
     rekod_per_nama = {}
-    meta = muat_metadata_db()
-    meta_by_key = {normalisasi_nama_kunci(k): v for k, v in meta.items()}
+    db_dd = muat_db_daftar_diri()
+    dd_by_key = {normalisasi_nama_kunci(k): v for k, v in db_dd.items()}
 
     for entri in sorted(os.listdir(folder_db)):
-        if entri == os.path.basename(DB_META_PATH):
-            continue
         penuh = os.path.join(folder_db, entri)
         if os.path.isdir(penuh):
             nama_siswa = " ".join(entri.replace("_", " ").split()).strip()
@@ -423,7 +451,7 @@ def kumpul_sampel_database(folder_db: str):
 
     kelas_per_nama = {}
     for nama_siswa in rekod_per_nama:
-        info = meta_by_key.get(normalisasi_nama_kunci(nama_siswa), {})
+        info = dd_by_key.get(normalisasi_nama_kunci(nama_siswa), {})
         kls = info.get("jenis_kelas", "Reguler")
         if kls not in JENIS_KELAS_OPSI:
             kls = "Reguler"
@@ -705,7 +733,7 @@ def buat_pdf_keuangan(df_keu: pd.DataFrame, cfg: dict) -> bytes:
     )
     pdf.ln(3)
 
-    lebar_kolom = [56, 94, 36]  # Nama Anak, Bukti Pembayaran, Tanggal = 186 mm
+    lebar_kolom = [56, 94, 36]
 
     pdf.set_fill_color(30, 64, 120)
     pdf.set_text_color(255, 255, 255)
@@ -771,7 +799,6 @@ def buat_excel_keuangan(df_keu: pd.DataFrame) -> bytes:
                 ws.column_dimensions["B"].width = 42
                 ws.column_dimensions["C"].width = 18
 
-                # Sisipkan gambar bukti pembayaran jika tersedia
                 for idx_r, (_, row) in enumerate(df_tampil.iterrows(), start=2):
                     nama_f = str(row["Bukti Pembayaran"]).strip()
                     p_bukti = os.path.join(BUKTI_BAYAR_DIR, os.path.basename(nama_f))
@@ -846,7 +873,7 @@ else:
 
 if menu_aktif == "Daftar Diri":
     st.title("Daftar Diri — Scan Wajah Database")
-    st.caption("Nama dan Jenis Kelas yang didaftarkan di sini akan otomatis dipakai saat presensi foto dan rekap keuangan.")
+    st.caption("Nama dan Jenis Kelas yang didaftarkan di sini tersimpan ke database Daftar Diri dan dipakai pada menu Keuangan.")
 
     col_d1, col_d2 = st.columns([1.05, 1.25], gap="large")
     with col_d1:
@@ -911,12 +938,17 @@ if menu_aktif == "Daftar Diri":
                     with open(path_simpan, "wb") as f:
                         f.write(raw_daftar)
 
-                    meta = muat_metadata_db()
-                    meta[nama_aman] = {
+                    path_foto_dd = os.path.join(DAFTAR_DIRI_FOTO_DIR, f"{nama_aman}_{stamp_scan}.jpg")
+                    with open(path_foto_dd, "wb") as f:
+                        f.write(raw_daftar)
+
+                    db_dd = muat_db_daftar_diri()
+                    db_dd[nama_aman] = {
                         "nama": nama_aman,
-                        "jenis_kelas": jenis_kelas_daftar
+                        "jenis_kelas": jenis_kelas_daftar,
+                        "foto_path": path_foto_dd
                     }
-                    simpan_metadata_db(meta)
+                    simpan_db_daftar_diri(db_dd)
 
                     st.session_state.versi_db += 1
                     st.session_state.last_result = None
@@ -930,15 +962,17 @@ if menu_aktif == "Daftar Diri":
                     st.rerun()
 
     st.divider()
+    db_dd_tampil = muat_db_daftar_diri()
+    daftar_nama_dd = sorted(list(db_dd_tampil.keys()))
     col_db_list, col_db_reset = st.columns([2.2, 1], gap="large")
 
     with col_db_list:
-        st.subheader("Daftar Nama & Jenis Kelas di Database")
-        if daftar_nama_siswa:
-            ringkasan_db = [f"{n} ({kelas_per_nama.get(n, 'Reguler')})" for n in daftar_nama_siswa]
+        st.subheader("Daftar Nama & Jenis Kelas di Database Daftar Diri")
+        if daftar_nama_dd:
+            ringkasan_db = [f"{n} ({db_dd_tampil[n].get('jenis_kelas', 'Reguler')})" for n in daftar_nama_dd]
             st.write(", ".join(ringkasan_db))
         else:
-            st.info("Belum ada data wajah. Lakukan scan di menu **Daftar Diri**.")
+            st.info("Belum ada data di database Daftar Diri. Lakukan scan di menu **Daftar Diri**.")
 
     with col_db_reset:
         st.subheader("Reset Database")
@@ -954,10 +988,12 @@ if menu_aktif == "Daftar Diri":
 
 elif menu_aktif == "Keuangan":
     st.title("Keuangan — Pembayaran & Tagihan Orang Tua")
-    st.caption("Tarif: Reguler Rp. 100.000 | Private Rp. 150.000 | Door to door Rp. 300.000 - 600.000.")
+    st.caption("Mengacu pada database Daftar Diri. Tarif: Reguler Rp. 100.000 | Private Rp. 150.000 | Door to door Rp. 300.000 - 600.000.")
 
     now_wib = waktu_wib_sekarang()
     cfg_keu = muat_cfg_keuangan()
+    db_daftar_diri = muat_db_daftar_diri()
+    daftar_nama_keu = sorted(list(db_daftar_diri.keys()))
     kontak_ortu = muat_kontak_ortu()
     kontak_by_key = {normalisasi_nama_kunci(k): v for k, v in kontak_ortu.items()}
 
@@ -970,27 +1006,28 @@ elif menu_aktif == "Keuangan":
 
     st.divider()
 
-    if not daftar_nama_siswa:
-        st.warning("Belum ada nama anak di database foto diri. Silakan daftarkan di menu **Daftar Diri** terlebih dahulu.")
+    if not daftar_nama_keu:
+        st.warning("Belum ada nama anak di database **Daftar Diri**. Silakan daftarkan di menu **Daftar Diri** terlebih dahulu.")
     else:
         col_kiri, col_kanan = st.columns([1.05, 1.25], gap="large")
 
-        # Input Nomor WA Orang Tua (mengacu database foto diri)
         with col_kiri:
             st.subheader("Nomor WhatsApp Orang Tua")
             anak_pilih_wa = st.selectbox(
-                "Nama Anak (Database Foto Diri)",
-                options=daftar_nama_siswa,
+                "Nama Anak (Database Daftar Diri)",
+                options=daftar_nama_keu,
                 key="pilih_anak_wa"
             )
-            kls_anak_wa = kelas_per_nama.get(anak_pilih_wa, "Reguler")
+            info_anak_wa = db_daftar_diri.get(anak_pilih_wa, {})
+            kls_anak_wa = info_anak_wa.get("jenis_kelas", "Reguler")
+            foto_anak_wa = info_anak_wa.get("foto_path", "")
             _, desk_tagihan_wa = info_tagihan_kelas(kls_anak_wa, cfg_keu)
             no_wa_tersimpan = kontak_by_key.get(normalisasi_nama_kunci(anak_pilih_wa), {}).get("no_wa", "")
 
-            if anak_pilih_wa in nama_to_path and os.path.exists(nama_to_path[anak_pilih_wa]):
+            if foto_anak_wa and os.path.exists(foto_anak_wa):
                 c_f, c_d = st.columns([0.42, 1])
                 with c_f:
-                    st.image(nama_to_path[anak_pilih_wa], caption=anak_pilih_wa, width="stretch")
+                    st.image(foto_anak_wa, caption=anak_pilih_wa, width="stretch")
                 with c_d:
                     st.write(f"**Nama Anak:** {anak_pilih_wa}")
                     st.write(f"**Jenis Kelas:** {kls_anak_wa}")
@@ -1018,15 +1055,15 @@ elif menu_aktif == "Keuangan":
                     st.success(f"Nomor WA orang tua untuk **{anak_pilih_wa}** disimpan.")
                     st.rerun()
 
-        # Unggah Bukti Pembayaran (mengacu database foto diri)
         with col_kanan:
             st.subheader("Bukti Pembayaran Orang Tua")
             anak_pilih_byr = st.selectbox(
-                "Nama Anak (Database Foto Diri)",
-                options=daftar_nama_siswa,
+                "Nama Anak (Database Daftar Diri)",
+                options=daftar_nama_keu,
                 key="pilih_anak_bayar"
             )
-            kls_anak_byr = kelas_per_nama.get(anak_pilih_byr, "Reguler")
+            info_anak_byr = db_daftar_diri.get(anak_pilih_byr, {})
+            kls_anak_byr = info_anak_byr.get("jenis_kelas", "Reguler")
             nom_default, desk_tagihan_byr = info_tagihan_kelas(kls_anak_byr, cfg_keu)
             no_wa_byr = kontak_by_key.get(normalisasi_nama_kunci(anak_pilih_byr), {}).get("no_wa", "-")
 
@@ -1077,7 +1114,6 @@ elif menu_aktif == "Keuangan":
 
     st.divider()
 
-    # Pesan Tagihan Tanggal 24 & Pengingat Terakhir Tanggal 29
     st.subheader("Pesan Tagihan WhatsApp (Tanggal 24 & Pengingat Terakhir Tanggal 29)")
     hari_ini = now_wib.day
     if hari_ini == 24:
@@ -1085,7 +1121,7 @@ elif menu_aktif == "Keuangan":
     elif hari_ini == 29:
         st.warning("Hari ini **Tanggal 29** — Jadwal pesan pengingat terakhir.")
 
-    if daftar_nama_siswa:
+    if daftar_nama_keu:
         jenis_pesan_pilih = st.radio(
             "Jenis Pesan",
             options=["tanggal_24", "tanggal_29"],
@@ -1098,8 +1134,8 @@ elif menu_aktif == "Keuangan":
             horizontal=True
         )
 
-        for nama_anak in daftar_nama_siswa:
-            kls_a = kelas_per_nama.get(nama_anak, "Reguler")
+        for nama_anak in daftar_nama_keu:
+            kls_a = db_daftar_diri.get(nama_anak, {}).get("jenis_kelas", "Reguler")
             _, desk_a = info_tagihan_kelas(kls_a, cfg_keu)
             no_wa_a = kontak_by_key.get(normalisasi_nama_kunci(nama_anak), {}).get("no_wa", "")
             pesan_jadi = susun_pesan_wa(jenis_pesan_pilih, nama_anak, kls_a, desk_a, cfg_keu, now_wib)
@@ -1119,7 +1155,6 @@ elif menu_aktif == "Keuangan":
 
     st.divider()
 
-    # Rekap Keuangan + Output Excel & PDF Keuangan (Nama Anak, Bukti Pembayaran, Tanggal)
     col_hk, col_dl_ex, col_dl_pdf = st.columns([2.2, 1, 1])
     with col_hk:
         st.subheader("Rekap Keuangan")
