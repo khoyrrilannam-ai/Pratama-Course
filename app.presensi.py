@@ -199,7 +199,7 @@ def simpan_e_raport(data_list: list):
 def hitung_kehadiran_bulan_ini(df_rekap_data: pd.DataFrame, nama_siswa: str, tgl_obj) -> tuple[int, str]:
     """Menghitung jumlah kehadiran siswa pada bulan/tahun (YYYY-MM) dari database presensi."""
     if not nama_siswa or df_rekap_data is None or df_rekap_data.empty:
-        return 0, "Belum ada catatan hadir di database presensi"
+        return 0, "Hadir 0x pertemuan (Belum ada catatan di database presensi)"
 
     kunci_target = normalisasi_nama_kunci(nama_siswa)
     prefix_bulan = tgl_obj.strftime("%Y-%m")
@@ -775,7 +775,39 @@ def ambil_kunci_sudah_bayar(df_keu: pd.DataFrame, filter_bulan: str = "Semua Per
 
 
 def teks_aman_pdf(teks: str) -> str:
-    return str(teks or "").encode("latin-1", errors="replace").decode("latin-1")
+    s = str(teks if teks is not None else "-")
+    s = s.replace("\u2014", "-").replace("\u2013", "-").replace("\u2022", "-")
+    return s.encode("latin-1", errors="replace").decode("latin-1")
+
+
+class ERaportPDF(FPDF):
+    def header(self):
+        w_eff = self.w - self.l_margin - self.r_margin
+        self.set_xy(self.l_margin, 10)
+        self.set_fill_color(24, 58, 118)
+        self.set_text_color(255, 255, 255)
+        self.set_font("Helvetica", "B", 14)
+        self.cell(w_eff, 10, teks_aman_pdf("PRATAMA COURSE - E-RAPORT BULANAN"), border=0, align="C", fill=True)
+        self.ln(10)
+
+        self.set_x(self.l_margin)
+        self.set_fill_color(235, 242, 252)
+        self.set_text_color(24, 58, 118)
+        self.set_font("Helvetica", "B", 9)
+        self.cell(w_eff, 6, teks_aman_pdf("LAPORAN PENILAIAN & PERKEMBANGAN BULANAN SISWA"), border=0, align="C", fill=True)
+        self.set_text_color(30, 30, 30)
+        self.ln(9)
+
+    def footer(self):
+        self.set_y(-12)
+        self.set_font("Helvetica", "I", 8)
+        self.set_text_color(110, 110, 110)
+        self.cell(
+            0,
+            6,
+            teks_aman_pdf(f"Pratama Course | Halaman {self.page_no()}"),
+            align="C"
+        )
 
 
 def buat_file_pdf_per_jenis_kelas(df: pd.DataFrame) -> bytes:
@@ -794,7 +826,7 @@ def buat_file_pdf_per_jenis_kelas(df: pd.DataFrame) -> bytes:
         pdf.add_page()
 
         pdf.set_font("Helvetica", "B", 14)
-        pdf.cell(0, 8, teks_aman_pdf(f"Rekap Presensi Pratama Course — {kls}"), ln=True)
+        pdf.cell(0, 8, teks_aman_pdf(f"Rekap Presensi Pratama Course - {kls}"), ln=True)
 
         pdf.set_font("Helvetica", "", 9)
         pdf.cell(0, 6, teks_aman_pdf(f"Dicetak (WIB): {waktu_wib_sekarang().strftime('%Y-%m-%d %H:%M:%S')}"), ln=True)
@@ -840,7 +872,7 @@ def buat_pdf_keuangan(df_keu: pd.DataFrame, cfg: dict) -> bytes:
     pdf.add_page()
 
     pdf.set_font("Helvetica", "B", 14)
-    pdf.cell(0, 8, teks_aman_pdf("Laporan Keuangan — Pratama Course"), ln=True)
+    pdf.cell(0, 8, teks_aman_pdf("Laporan Keuangan - Pratama Course"), ln=True)
 
     pdf.set_font("Helvetica", "", 9)
     pdf.cell(
@@ -937,68 +969,106 @@ def buat_excel_keuangan(df_keu: pd.DataFrame) -> bytes:
 
 
 def buat_pdf_e_raport(raport: dict) -> bytes:
-    """Membuat PDF E-Raport Pratama Course sesuai struktur Report Bulanan."""
-    pdf = FPDF(orientation="P", unit="mm", format="A4")
-    pdf.set_auto_page_break(auto=True, margin=12)
+    """Membuat PDF E-Raport Pratama Course dengan tata letak rapi & aman dari error lebar."""
+    pdf = ERaportPDF(orientation="P", unit="mm", format="A4")
+    pdf.set_margins(left=14, top=14, right=14)
+    pdf.set_auto_page_break(auto=True, margin=16)
     pdf.add_page()
 
-    pdf.set_font("Helvetica", "B", 15)
-    pdf.cell(0, 8, teks_aman_pdf("E-RAPORT PRATAMA COURSE — REPORT BULANAN"), ln=True)
-    pdf.set_font("Helvetica", "", 9)
-    pdf.cell(0, 5.5, teks_aman_pdf("Penilaian Bulanan Siswa"), ln=True)
-    pdf.ln(3)
+    w_eff = max(80.0, float(pdf.w - pdf.l_margin - pdf.r_margin))
 
-    def tambah_bagian(judul_bagian: str):
+    def banner_bagian(judul_bagian: str):
+        pdf.ln(2)
+        pdf.set_x(pdf.l_margin)
         pdf.set_fill_color(30, 64, 120)
         pdf.set_text_color(255, 255, 255)
         pdf.set_font("Helvetica", "B", 10)
-        pdf.cell(0, 7, teks_aman_pdf(judul_bagian), ln=True, fill=True)
-        pdf.set_text_color(0, 0, 0)
-        pdf.ln(1.5)
+        pdf.cell(w_eff, 7.5, teks_aman_pdf(f"  {judul_bagian}"), border=0, align="L", fill=True)
+        pdf.set_text_color(25, 25, 25)
+        pdf.ln(8.5)
 
-    def tambah_baris_teks(label: str, isi: str):
-        pdf.set_font("Helvetica", "B", 9)
-        pdf.multi_cell(0, 5.5, teks_aman_pdf(f"{label}:"))
-        pdf.set_font("Helvetica", "", 9)
-        pdf.multi_cell(0, 5.2, teks_aman_pdf(isi if str(isi).strip() else "-"))
-        pdf.ln(1.5)
+    def baris_label_nilai(label: str, nilai: str):
+        pdf.set_x(pdf.l_margin)
+        pdf.set_font("Helvetica", "B", 9.5)
+        pdf.set_text_color(40, 55, 80)
+        pdf.cell(w_eff, 5.5, teks_aman_pdf(label), ln=True)
+
+        pdf.set_x(pdf.l_margin)
+        pdf.set_font("Helvetica", "", 9.5)
+        pdf.set_text_color(25, 25, 25)
+        bersih = teks_aman_pdf(nilai if str(nilai or "").strip() else "-")
+        pdf.multi_cell(w_eff, 5.2, bersih)
+        pdf.ln(1.8)
 
     # Bagian A - IDENTITAS
-    tambah_bagian("Bagian A - IDENTITAS")
-    tambah_baris_teks("Nama Lengkap", raport.get("nama_lengkap", "-"))
-    tambah_baris_teks("Tanggal (DD/MM/YYYY)", raport.get("tanggal", "-"))
-    tambah_baris_teks("Program Belajar", raport.get("program_belajar", "-"))
-    tambah_baris_teks("Nama Tutor yang Mengisi", raport.get("nama_tutor", "-"))
+    banner_bagian("Bagian A - IDENTITAS")
+    pdf.set_x(pdf.l_margin)
+    pdf.set_fill_color(248, 250, 253)
+    pdf.set_draw_color(205, 215, 230)
+
+    identitas_rows = [
+        ("Nama Lengkap", raport.get("nama_lengkap", "-")),
+        ("Tanggal", raport.get("tanggal", "-")),
+        ("Program Belajar", raport.get("program_belajar", "-")),
+        ("Nama Tutor yang Mengisi", raport.get("nama_tutor", "-")),
+    ]
+    w_lbl = 54.0
+    w_val = w_eff - w_lbl
+    for lbl, val in identitas_rows:
+        pdf.set_x(pdf.l_margin)
+        pdf.set_font("Helvetica", "B", 9)
+        pdf.set_fill_color(241, 245, 250)
+        pdf.cell(w_lbl, 7, teks_aman_pdf(f" {lbl}"), border=1, align="L", fill=True)
+        pdf.set_font("Helvetica", "", 9)
+        pdf.set_fill_color(255, 255, 255)
+        pdf.cell(w_val, 7, teks_aman_pdf(f" {val}")[:68], border=1, align="L", fill=True)
+        pdf.ln(7)
+    pdf.ln(2)
 
     # Bagian B - LAPORAN UTAMA
-    tambah_bagian("Bagian B - LAPORAN UTAMA (Laporan Pembelajaran)")
-    tambah_baris_teks("Kehadiran Bulan Ini", raport.get("kehadiran_bulan_ini", "-"))
+    banner_bagian("Bagian B - LAPORAN UTAMA")
+    baris_label_nilai("Kehadiran Bulan Ini", raport.get("kehadiran_bulan_ini", "-"))
+
     dikuasai_list = raport.get("materi_dikuasai_list", [])
     bimbingan_list = raport.get("materi_bimbingan_list", [])
     teks_dikuasai = "\n".join(f"- {m}" for m in dikuasai_list) if dikuasai_list else (raport.get("materi_dikuasai") or "-")
     teks_bimbingan = "\n".join(f"- {m}" for m in bimbingan_list) if bimbingan_list else (raport.get("materi_bimbingan") or "-")
-    tambah_baris_teks("Materi yang sudah dikuasai", teks_dikuasai)
-    tambah_baris_teks("Materi yang masih perlu bimbingan", teks_bimbingan)
-    tambah_baris_teks("Sikap dan Perilaku", raport.get("sikap_perilaku", "-"))
+
+    baris_label_nilai("Materi yang sudah dikuasai", teks_dikuasai)
+    baris_label_nilai("Materi yang masih perlu bimbingan", teks_bimbingan)
+    baris_label_nilai("Sikap dan Perilaku", raport.get("sikap_perilaku", "-"))
 
     # Bagian C - BAKAT/POTENSI & PESAN
-    tambah_bagian("Bagian C - BAKAT/POTENSI & PESAN")
-    tambah_baris_teks("Pemahaman karakter anak", raport.get("pemahaman_karakter", "-"))
-    tambah_baris_teks("Bakat/Potensi yang terlihat", raport.get("bakat_potensi", "-"))
-    tambah_baris_teks("Catatan Kendala Anak", raport.get("catatan_kendala", "-"))
-    tambah_baris_teks("Saran untuk Orang Tua", raport.get("saran_orang_tua", "-"))
+    banner_bagian("Bagian C - BAKAT/POTENSI & PESAN")
+    baris_label_nilai("Pemahaman karakter anak", raport.get("pemahaman_karakter", "-"))
+    baris_label_nilai("Bakat/Potensi yang terlihat", raport.get("bakat_potensi", "-"))
+    baris_label_nilai("Catatan Kendala Anak", raport.get("catatan_kendala", "-"))
+    baris_label_nilai("Saran untuk Orang Tua", raport.get("saran_orang_tua", "-"))
 
     # Bagian D - PENILAIAN NUMERIK
-    tambah_bagian("Bagian D - PENILAIAN NUMERIK")
+    banner_bagian("Bagian D - PENILAIAN NUMERIK")
+    pdf.set_x(pdf.l_margin)
     pdf.set_font("Helvetica", "I", 8.5)
+    pdf.set_text_color(70, 80, 95)
     pdf.multi_cell(
-        0,
+        w_eff,
         5,
-        teks_aman_pdf("Skala: 1 = Belum Faham | 2 = Belum Bisa | 3 = Bisa | 4 = Sangat Bisa")
+        teks_aman_pdf("Keterangan Skala: 1 = Belum Faham | 2 = Belum Bisa | 3 = Bisa | 4 = Sangat Bisa")
     )
     pdf.ln(1.5)
 
+    w_mapel = w_eff - 58.0
+    w_skor = 58.0
+    pdf.set_x(pdf.l_margin)
+    pdf.set_fill_color(226, 234, 246)
+    pdf.set_text_color(20, 35, 65)
+    pdf.set_font("Helvetica", "B", 9)
+    pdf.cell(w_mapel, 7, teks_aman_pdf(" Mata Pelajaran / Aspek"), border=1, align="L", fill=True)
+    pdf.cell(w_skor, 7, teks_aman_pdf("Penilaian"), border=1, align="C", fill=True)
+    pdf.ln(7)
+
     numerik = raport.get("penilaian_numerik", {})
+    pdf.set_text_color(25, 25, 25)
     for mapel_label in [
         "Matematika",
         "Bahasa Indonesia",
@@ -1007,9 +1077,21 @@ def buat_pdf_e_raport(raport: dict) -> bytes:
     ]:
         skor_m = int(numerik.get(mapel_label, 3))
         ket_m = SKALA_NILAI_NUMERIK.get(skor_m, str(skor_m))
-        tambah_baris_teks(mapel_label, ket_m)
+        pdf.set_x(pdf.l_margin)
+        pdf.set_font("Helvetica", "", 9)
+        pdf.cell(w_mapel, 7, teks_aman_pdf(f" {mapel_label}"), border=1, align="L")
+        pdf.set_font("Helvetica", "B", 9)
+        pdf.cell(w_skor, 7, teks_aman_pdf(ket_m), border=1, align="C")
+        pdf.ln(7)
 
-    tambah_baris_teks("Nilai/Predikat Bulan Ini", raport.get("predikat_bulan_ini", "-"))
+    pdf.ln(2)
+    pdf.set_x(pdf.l_margin)
+    pdf.set_fill_color(235, 245, 238)
+    pdf.set_text_color(22, 78, 45)
+    pdf.set_font("Helvetica", "B", 10)
+    predikat_teks = teks_aman_pdf(f" Nilai/Predikat Bulan Ini: {raport.get('predikat_bulan_ini', '-')}")
+    pdf.cell(w_eff, 8.5, predikat_teks, border=1, align="L", fill=True)
+    pdf.ln(10)
 
     out = pdf.output()
     if isinstance(out, (bytes, bytearray)):
@@ -1577,7 +1659,7 @@ elif menu_aktif == "E-Raport Pratama Course":
     st.title("E-Raport Pratama Course — REPORT BULANAN")
     st.caption("Penilaian Bulanan Siswa • Khusus akses **Administrator** dan **Tutor**.")
 
-    # Bagian A - IDENTITAS (1 kolom Nama terintegrasi Daftar Diri & Program Belajar terintegrasi Daftar Diri)
+    # Bagian A - IDENTITAS (1 kolom Nama terintegrasi Daftar Diri & Program Belajar terkunci dari Daftar Diri)
     st.subheader("Bagian A - IDENTITAS")
     col_a_kiri, col_a_kanan = st.columns(2)
     with col_a_kiri:
@@ -1603,9 +1685,10 @@ elif menu_aktif == "E-Raport Pratama Course":
             or f"Kelas {info_dd_r.get('jenis_kelas', 'Reguler')}"
         )
 
-        program_raport = st.text_input(
-            "Program Belajar (Terintegrasi Daftar Diri)",
+        st.text_input(
+            "Program Belajar (Terkunci — Terintegrasi Daftar Diri)",
             value=prog_terintegrasi,
+            disabled=True,
             key=f"raport_prog_{kunci_siswa_r}"
         )
 
@@ -1633,9 +1716,10 @@ elif menu_aktif == "E-Raport Pratama Course":
 
     col_b1, col_b2 = st.columns(2)
     with col_b1:
-        kehadiran_raport = st.text_input(
-            "Kehadiran Bulan Ini (Terintegrasi Database Presensi)",
+        st.text_input(
+            "Kehadiran Bulan Ini (Terkunci — Terintegrasi Database Presensi)",
             value=teks_kehadiran_otomatis,
+            disabled=True,
             key=f"raport_hadir_{kunci_siswa_r}_{tanggal_raport_date.strftime('%Y%m')}"
         )
         sikap_raport = st.selectbox(
@@ -1757,7 +1841,8 @@ elif menu_aktif == "E-Raport Pratama Course":
     if st.button("Simpan E-Raport Bulanan", type="primary", width="stretch", key="btn_simpan_raport"):
         nama_r_bersih = " ".join(str(nama_lengkap_raport or "").strip().split())
         tutor_r_bersih = " ".join(str(nama_tutor_raport or "").strip().split())
-        prog_r_bersih = str(program_raport or "").strip() or "-"
+        prog_r_bersih = str(prog_terintegrasi or "").strip() or "-"
+        hadir_r_bersih = str(teks_kehadiran_otomatis or "").strip()
         bakat_r_bersih = str(bakat_potensi_final or "").strip()
 
         if not nama_r_bersih:
@@ -1774,7 +1859,7 @@ elif menu_aktif == "E-Raport Pratama Course":
                 "tanggal": tanggal_raport_str,
                 "program_belajar": prog_r_bersih,
                 "nama_tutor": tutor_r_bersih,
-                "kehadiran_bulan_ini": str(kehadiran_raport or "").strip(),
+                "kehadiran_bulan_ini": hadir_r_bersih,
                 "materi_dikuasai_list": list(materi_dikuasai_pilih),
                 "materi_bimbingan_list": bimbingan_tersaring,
                 "materi_dikuasai": "\n".join(f"• {m}" for m in materi_dikuasai_pilih),
