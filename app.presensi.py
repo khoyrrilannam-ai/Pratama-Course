@@ -31,118 +31,256 @@ def terapkan_tema_holographic():
     st.markdown(
         """
         <style>
+        @keyframes holoShift {
+            0% { background-position: 0% 50%, 100% 20%, 50% 100%, 0% 50%; }
+            50% { background-position: 85% 30%, 15% 75%, 60% 10%, 100% 50%; }
+            100% { background-position: 0% 50%, 100% 20%, 50% 100%, 0% 50%; }
+        }
+
+        @keyframes barFlow {
+            0% { background-position: 0% 50%; }
+            100% { background-position: 200% 50%; }
+        }
+
         .stApp {
-            background:
-                radial-gradient(circle at 12% 16%, rgba(147, 197, 253, 0.52) 0%, transparent 42%),
-                radial-gradient(circle at 86% 22%, rgba(244, 182, 224, 0.52) 0%, transparent 44%),
-                radial-gradient(circle at 52% 88%, rgba(196, 181, 253, 0.50) 0%, transparent 48%),
-                linear-gradient(135deg, #E8F1FF 0%, #EFE7FF 52%, #FDE8F5 100%);
-            color: #1E243B;
+            background-color: #ECE8FF;
+            background-image:
+                radial-gradient(circle at 14% 18%, rgba(125, 211, 252, 0.58) 0%, transparent 44%),
+                radial-gradient(circle at 86% 22%, rgba(249, 168, 212, 0.58) 0%, transparent 46%),
+                radial-gradient(circle at 52% 88%, rgba(167, 139, 250, 0.54) 0%, transparent 50%),
+                linear-gradient(125deg, #E0F2FE 0%, #EDE9FE 48%, #FCE7F3 100%);
+            background-size: 160% 160%, 160% 160%, 160% 160%, 220% 220%;
+            animation: holoShift 18s ease-in-out infinite;
+            color: #1B223C;
+        }
+
+        .stApp::before {
+            content: "";
+            position: fixed;
+            top: 0;
+            left: 0;
+            right: 0;
+            height: 4px;
+            background: linear-gradient(90deg, #38BDF8, #818CF8, #E879F9, #60A5FA, #38BDF8);
+            background-size: 200% 100%;
+            animation: barFlow 7s linear infinite;
+            z-index: 9999;
+            pointer-events: none;
         }
 
         [data-testid="stHeader"] {
-            background: rgba(255, 255, 255, 0.45);
-            backdrop-filter: blur(10px);
+            background: rgba(255, 255, 255, 0.55);
+            backdrop-filter: blur(12px);
+            border-bottom: 1px solid rgba(139, 92, 246, 0.14);
         }
 
         [data-testid="stSidebar"] {
-            background: linear-gradient(180deg, rgba(241, 246, 255, 0.88) 0%, rgba(245, 237, 255, 0.88) 55%, rgba(254, 238, 248, 0.88) 100%);
-            backdrop-filter: blur(14px);
-            border-right: 1px solid rgba(139, 92, 246, 0.20);
+            background: linear-gradient(180deg, rgba(238, 246, 255, 0.90) 0%, rgba(243, 234, 255, 0.90) 54%, rgba(254, 235, 248, 0.90) 100%);
+            backdrop-filter: blur(16px);
+            border-right: 1px solid rgba(139, 92, 246, 0.24);
         }
 
         [data-testid="stSidebar"] [data-testid="stMarkdownContainer"] p,
         [data-testid="stSidebar"] label {
-            color: #1E243B;
+            color: #1B223C;
+        }
+
+        .holo-hero {
+            display: flex;
+            flex-wrap: wrap;
+            justify-content: space-between;
+            align-items: center;
+            gap: 12px;
+            padding: 14px 18px;
+            margin-bottom: 14px;
+            border-radius: 18px;
+            background: linear-gradient(125deg, rgba(255, 255, 255, 0.78) 0%, rgba(245, 240, 255, 0.74) 55%, rgba(254, 242, 250, 0.78) 100%);
+            backdrop-filter: blur(14px);
+            border: 1px solid rgba(139, 92, 246, 0.26);
+            box-shadow: 0 10px 28px rgba(99, 102, 241, 0.11);
+        }
+
+        .holo-hero-title {
+            font-size: 15px;
+            font-weight: 700;
+            color: #252B52;
+            margin: 0;
+        }
+
+        .holo-hero-sub {
+            font-size: 12.5px;
+            color: #4B527A;
+            margin: 2px 0 0 0;
+        }
+
+        .holo-pills {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 8px;
+        }
+
+        .holo-pill {
+            font-size: 12px;
+            font-weight: 600;
+            padding: 5px 11px;
+            border-radius: 999px;
+            color: #312E81;
+            background: rgba(255, 255, 255, 0.85);
+            border: 1px solid rgba(129, 140, 248, 0.34);
+            box-shadow: 0 2px 8px rgba(99, 102, 241, 0.08);
         }
 
         h1 {
-            background: linear-gradient(90deg, #1D4ED8 0%, #6D28D9 55%, #C026D3 100%);
+            background: linear-gradient(90deg, #1D4ED8 0%, #6D28D9 52%, #C026D3 100%);
             -webkit-background-clip: text;
             -webkit-text-fill-color: transparent;
-            font-weight: 700 !important;
+            font-weight: 750 !important;
             letter-spacing: -0.02em;
         }
 
         h2, h3 {
-            color: #262B4E !important;
+            color: #252B52 !important;
             font-weight: 650 !important;
         }
 
         [data-testid="stVerticalBlockBorderWrapper"] {
-            background: rgba(255, 255, 255, 0.72) !important;
-            backdrop-filter: blur(12px);
-            border: 1px solid rgba(139, 92, 246, 0.20) !important;
-            border-radius: 16px !important;
-            box-shadow: 0 8px 24px rgba(99, 102, 241, 0.08);
+            background: rgba(255, 255, 255, 0.74) !important;
+            backdrop-filter: blur(14px);
+            border: 1px solid rgba(139, 92, 246, 0.22) !important;
+            border-radius: 18px !important;
+            box-shadow: 0 8px 24px rgba(99, 102, 241, 0.09);
+            transition: transform 0.18s ease, box-shadow 0.18s ease, border-color 0.18s ease;
+        }
+
+        [data-testid="stVerticalBlockBorderWrapper"]:hover {
+            transform: translateY(-2px);
+            border-color: rgba(168, 85, 247, 0.38) !important;
+            box-shadow: 0 12px 30px rgba(109, 40, 217, 0.13);
         }
 
         [data-testid="stMetric"] {
-            background: rgba(255, 255, 255, 0.76);
-            border: 1px solid rgba(129, 140, 248, 0.24);
-            border-radius: 14px;
+            background: linear-gradient(145deg, rgba(255, 255, 255, 0.84) 0%, rgba(248, 244, 255, 0.78) 100%);
+            border: 1px solid rgba(129, 140, 248, 0.28);
+            border-radius: 16px;
             padding: 12px 14px;
-            box-shadow: 0 4px 14px rgba(109, 40, 217, 0.06);
+            box-shadow: 0 6px 18px rgba(109, 40, 217, 0.08);
+            transition: transform 0.16s ease, box-shadow 0.16s ease;
+        }
+
+        [data-testid="stMetric"]:hover {
+            transform: translateY(-2px);
+            box-shadow: 0 10px 22px rgba(124, 58, 237, 0.14);
         }
 
         [data-testid="stMetricValue"] {
             color: #3B2885 !important;
-            font-weight: 700 !important;
+            font-weight: 750 !important;
         }
 
         .stButton > button[kind="primary"],
         .stDownloadButton > button[kind="primary"],
         .stFormSubmitButton > button[kind="primary"] {
-            background: linear-gradient(120deg, #3B82F6 0%, #7C3AED 58%, #D946EF 100%) !important;
+            background: linear-gradient(120deg, #2563EB 0%, #7C3AED 55%, #DB2777 100%) !important;
+            background-size: 160% 160% !important;
             color: #FFFFFF !important;
             border: none !important;
             border-radius: 12px !important;
-            font-weight: 600 !important;
-            box-shadow: 0 6px 18px rgba(124, 58, 237, 0.24);
-            transition: transform 0.15s ease, box-shadow 0.15s ease;
+            font-weight: 650 !important;
+            box-shadow: 0 6px 18px rgba(124, 58, 237, 0.26);
+            transition: transform 0.15s ease, box-shadow 0.15s ease, filter 0.15s ease;
         }
 
         .stButton > button[kind="primary"]:hover,
         .stDownloadButton > button[kind="primary"]:hover,
         .stFormSubmitButton > button[kind="primary"]:hover {
-            transform: translateY(-1px);
-            box-shadow: 0 8px 22px rgba(124, 58, 237, 0.34);
+            transform: translateY(-1.5px) scale(1.01);
+            box-shadow: 0 10px 24px rgba(124, 58, 237, 0.36);
+            filter: brightness(1.04);
+        }
+
+        .stButton > button[kind="primary"]:active,
+        .stDownloadButton > button[kind="primary"]:active,
+        .stFormSubmitButton > button[kind="primary"]:active {
+            transform: translateY(0px) scale(0.99);
         }
 
         .stButton > button[kind="secondary"],
         .stDownloadButton > button[kind="secondary"] {
-            background: rgba(255, 255, 255, 0.82) !important;
+            background: rgba(255, 255, 255, 0.85) !important;
             color: #3730A3 !important;
-            border: 1px solid rgba(124, 58, 237, 0.30) !important;
+            border: 1px solid rgba(124, 58, 237, 0.32) !important;
             border-radius: 12px !important;
             font-weight: 600 !important;
+            transition: transform 0.15s ease, background-color 0.15s ease;
+        }
+
+        .stButton > button[kind="secondary"]:hover,
+        .stDownloadButton > button[kind="secondary"]:hover {
+            transform: translateY(-1px);
+            background: rgba(245, 240, 255, 0.96) !important;
         }
 
         .stTextInput input,
         .stTextArea textarea,
         .stNumberInput input,
         [data-baseweb="select"] > div {
-            background-color: rgba(255, 255, 255, 0.85) !important;
-            border-radius: 10px !important;
+            background-color: rgba(255, 255, 255, 0.88) !important;
+            border-radius: 11px !important;
+            transition: border-color 0.15s ease, box-shadow 0.15s ease;
+        }
+
+        .stTextInput input:focus,
+        .stTextArea textarea:focus,
+        .stNumberInput input:focus {
+            border-color: #7C3AED !important;
+            box-shadow: 0 0 0 3px rgba(124, 58, 237, 0.16) !important;
+        }
+
+        button[data-baseweb="tab"] {
+            border-radius: 12px 12px 0 0 !important;
+            font-weight: 600 !important;
+            transition: background-color 0.15s ease, color 0.15s ease;
         }
 
         [data-testid="stDataFrame"] {
-            background: rgba(255, 255, 255, 0.78);
-            border-radius: 14px;
-            padding: 4px;
-            border: 1px solid rgba(139, 92, 246, 0.18);
+            background: rgba(255, 255, 255, 0.82);
+            border-radius: 16px;
+            padding: 6px;
+            border: 1px solid rgba(139, 92, 246, 0.22);
+            box-shadow: 0 6px 18px rgba(99, 102, 241, 0.07);
         }
 
         [data-testid="stExpander"] {
-            background: rgba(255, 255, 255, 0.68);
-            border: 1px solid rgba(139, 92, 246, 0.20);
-            border-radius: 14px;
+            background: rgba(255, 255, 255, 0.72);
+            backdrop-filter: blur(10px);
+            border: 1px solid rgba(139, 92, 246, 0.22);
+            border-radius: 16px;
         }
 
         hr {
-            border-color: rgba(124, 58, 237, 0.16) !important;
+            border-color: rgba(124, 58, 237, 0.18) !important;
         }
         </style>
+        """,
+        unsafe_allow_html=True,
+    )
+
+
+def render_hero_banner(role_label: str, menu_label: str, total_db: int, total_rekap: int, total_bayar: int, now_dt: datetime):
+    jam_wib = now_dt.strftime("%d %b %Y • %H:%M WIB")
+    st.markdown(
+        f"""
+        <div class="holo-hero">
+            <div>
+                <p class="holo-hero-title">Pratama Course • Ruang Kerja {role_label}</p>
+                <p class="holo-hero-sub">Menu aktif: <strong>{menu_label}</strong> • Waktu sistem: <strong>{jam_wib}</strong></p>
+            </div>
+            <div class="holo-pills">
+                <span class="holo-pill">Database: {total_db} orang</span>
+                <span class="holo-pill">Presensi: {total_rekap} catatan</span>
+                <span class="holo-pill">Pembayaran: {total_bayar} bukti</span>
+            </div>
+        </div>
         """,
         unsafe_allow_html=True,
     )
@@ -2217,6 +2355,15 @@ else:
     df_rekap.to_csv(CSV_PATH, index=False)
 
 df_keuangan = muat_df_keuangan_aman()
+
+render_hero_banner(
+    role_label=role_aktif,
+    menu_label=menu_aktif,
+    total_db=len(daftar_nama_siswa),
+    total_rekap=len(df_rekap),
+    total_bayar=len(df_keuangan),
+    now_dt=waktu_wib_sekarang()
+)
 
 if menu_aktif == "Laporan Pembelajaran":
     now_wib_lap = waktu_wib_sekarang()
