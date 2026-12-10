@@ -26,7 +26,8 @@ FACE_CASCADE = cv2.CascadeClassifier(
 )
 
 
-def ambil_crop_wajah(img_bgr: np.ndarray, ukuran=(128, 128)):
+def deteksi_dan_crop_wajah(img_bgr: np.ndarray, ukuran=(128, 128)):
+    """Mendeteksi wajah & mengembalikan crop wajah ternormalisasi + gambar kotak preview."""
     h_orig, w_orig = img_bgr.shape[:2]
     if w_orig > 540:
         skala = 540 / w_orig
@@ -43,8 +44,11 @@ def ambil_crop_wajah(img_bgr: np.ndarray, ukuran=(128, 128)):
         minSize=(45, 45)
     )
 
+    preview_bgr = img_bgr.copy()
     if len(faces) > 0:
         x, y, w, h = max(faces, key=lambda r: r[2] * r[3])
+        cv2.rectangle(preview_bgr, (x, y), (x + w, y + h), (0, 220, 90), 2)
+
         pad_x = int(w * 0.14)
         pad_y = int(h * 0.10)
         x1 = max(0, x + pad_x)
@@ -52,16 +56,19 @@ def ambil_crop_wajah(img_bgr: np.ndarray, ukuran=(128, 128)):
         x2 = min(gray_norm.shape[1], x + w - pad_x)
         y2 = min(gray_norm.shape[0], y + h - pad_y)
         if x2 > x1 and y2 > y1:
-            return cv2.resize(gray_norm[y1:y2, x1:x2], ukuran), True
+            crop = cv2.resize(gray_norm[y1:y2, x1:x2], ukuran)
+            return crop, True, cv2.cvtColor(preview_bgr, cv2.COLOR_BGR2RGB)
 
     h, w = gray_norm.shape[:2]
     ch, cw = int(h * 0.55), int(w * 0.55)
     y0, x0 = max(0, (h - ch) // 2), max(0, (w - cw) // 2)
-    return cv2.resize(gray_norm[y0:y0 + ch, x0:x0 + cw], ukuran), False
+    cv2.rectangle(preview_bgr, (x0, y0), (x0 + cw, y0 + ch), (255, 180, 0), 2)
+    crop = cv2.resize(gray_norm[y0:y0 + ch, x0:x0 + cw], ukuran)
+    return crop, False, cv2.cvtColor(preview_bgr, cv2.COLOR_BGR2RGB)
 
 
-@st.cache_resource(show_spinner="Memuat database foto siswa...")
-def bangun_model_wajah(folder_db: str):
+@st.cache_resource(show_spinner="Memuat database wajah...")
+def bangun_model_wajah(folder_db: str, _versi_db: int):
     ekstensi_valid = (".jpg", ".jpeg", ".png", ".webp")
     file_list = sorted([
         f for f in os.listdir(folder_db)
@@ -77,6 +84,8 @@ def bangun_model_wajah(folder_db: str):
     label_idx = 0
     for nama_file in file_list:
         nama_siswa = os.path.splitext(nama_file)[0].strip()
+        if not nama_siswa:
+            continue
         full_path = os.path.join(folder_db, nama_file)
 
         img_arr = np.fromfile(full_path, dtype=np.uint8)
@@ -84,7 +93,7 @@ def bangun_model_wajah(folder_db: str):
         if img_bgr is None:
             continue
 
-        wajah, _ = ambil_crop_wajah(img_bgr)
+        wajah, _, _ = deteksi_dan_crop_wajah(img_bgr)
         samples.append(wajah)
         labels.append(label_idx)
         samples.append(cv2.flip(wajah, 1))
@@ -109,7 +118,7 @@ def bangun_model_wajah(folder_db: str):
 
 
 def cocokkan_wajah(img_bgr: np.ndarray, recognizer, id_to_nama: dict, nama_to_path: dict, ref_vecs: dict):
-    wajah_cam, terdeteksi = ambil_crop_wajah(img_bgr)
+    wajah_cam, terdeteksi, img_kotak_rgb = deteksi_dan_crop_wajah(img_bgr)
     label_id, lbph_dist = recognizer.predict(wajah_cam)
     nama_cocok = id_to_nama[label_id]
 
@@ -129,6 +138,7 @@ def cocokkan_wajah(img_bgr: np.ndarray, recognizer, id_to_nama: dict, nama_to_pa
         "nama": nama_cocok,
         "path": nama_to_path[nama_cocok],
         "skor": skor_akhir,
+        "preview_rgb": img_kotak_rgb
     }
 
 
@@ -168,28 +178,39 @@ def buat_file_excel(df: pd.DataFrame) -> bytes:
     return output.getvalue()
 
 
+if "versi_db" not in st.session_state:
+    st.session_state.versi_db = 0
+if "last_hash" not in st.session_state:
+    st.session_state.last_hash = None
+if "last_result" not in st.session_state:
+    st.session_state.last_result = None
+if "saved_hash" not in st.session_state:
+    st.session_state.saved_hash = None
+
 if os.path.exists(LOGO_PATH):
     st.sidebar.image(LOGO_PATH, width="stretch")
 
-st.sidebar.title("Pengaturan")
+st.sidebar.title("Menu")
+menu_aktif = st.sidebar.radio(
+    "Pilih Menu",
+    options=["Presensi", "Daftar Diri"],
+    index=0
+)
+
+st.sidebar.divider()
 batas_cocok = st.sidebar.slider(
     "Batas Minimal Kemiripan (%)",
     min_value=30.0,
     max_value=95.0,
-    value=72.0,
+    value=65.0,
     step=1.0
 )
 
-st.title("Presensi Kamera — Pratama Course")
-st.caption("Ambil foto → Cocokkan database → Mirip = Hadir otomatis, Beda = Tidak Cocok (bisa pilih nama manual).")
-
-recognizer, id_to_nama, nama_to_path, ref_vecs = bangun_model_wajah(FOTO_DB_DIR)
-if recognizer is None or not id_to_nama:
-    st.error(f"Tidak ada foto di folder `{FOTO_DB_DIR}`.")
-    st.stop()
-
+recognizer, id_to_nama, nama_to_path, ref_vecs = bangun_model_wajah(
+    FOTO_DB_DIR, st.session_state.versi_db
+)
 daftar_nama_siswa = sorted(list(nama_to_path.keys()))
-st.sidebar.info(f"Database Siswa: **{len(daftar_nama_siswa)} orang**")
+st.sidebar.info(f"Database Terdaftar: **{len(daftar_nama_siswa)} orang**")
 
 kolom_rekap = ["Tanggal", "Jam", "Nama Siswa", "Status", "Kemiripan (%)", "Bukti Foto"]
 if os.path.exists(CSV_PATH):
@@ -202,97 +223,144 @@ else:
     df_rekap = pd.DataFrame(columns=kolom_rekap)
     df_rekap.to_csv(CSV_PATH, index=False)
 
-if "last_hash" not in st.session_state:
-    st.session_state.last_hash = None
-if "last_result" not in st.session_state:
-    st.session_state.last_result = None
-if "saved_hash" not in st.session_state:
-    st.session_state.saved_hash = None
+if menu_aktif == "Daftar Diri":
+    st.title("Daftar Diri — Scan Wajah Database")
+    st.caption("Scan wajah terlebih dahulu untuk disimpan ke database sebelum melakukan presensi.")
 
-col_cam, col_info = st.columns([1.2, 1], gap="large")
+    col_d1, col_d2 = st.columns([1.1, 1], gap="large")
+    with col_d1:
+        nama_daftar = st.text_input("Nama Lengkap (menjadi nama file database)")
+        foto_daftar = st.camera_input("Scan Wajah", key="cam_daftar_diri")
 
-with col_cam:
-    st.subheader("1. Ambil Gambar Melalui Kamera")
-    foto_kamera = st.camera_input("Ambil Foto Siswa")
+    with col_d2:
+        if foto_daftar is not None:
+            raw_daftar = foto_daftar.getvalue()
+            pil_daftar = Image.open(io.BytesIO(raw_daftar)).convert("RGB")
+            bgr_daftar = cv2.cvtColor(np.array(pil_daftar), cv2.COLOR_RGB2BGR)
+            _, terdeteksi_wajah, preview_daftar_rgb = deteksi_dan_crop_wajah(bgr_daftar)
 
-    if foto_kamera is not None:
-        raw_bytes = foto_kamera.getvalue()
-        img_hash = hash(raw_bytes)
+            st.image(preview_daftar_rgb, caption="Hasil Scan Wajah", width=320)
+            if terdeteksi_wajah:
+                st.success("Wajah terdeteksi.")
+            else:
+                st.warning("Wajah belum terdeteksi optimal—arahkan wajah ke kamera dengan cahaya cukup.")
 
-        if st.session_state.last_hash != img_hash:
-            pil_img = Image.open(io.BytesIO(raw_bytes)).convert("RGB")
-            img_bgr = cv2.cvtColor(np.array(pil_img), cv2.COLOR_RGB2BGR)
+            if st.button("Simpan ke Database", type="primary"):
+                nama_bersih = " ".join(nama_daftar.strip().split())
+                nama_aman = "".join(
+                    c if c.isalnum() or c in (" ", "_", "-") else "_" for c in nama_bersih
+                ).strip()
 
-            hasil = cocokkan_wajah(img_bgr, recognizer, id_to_nama, nama_to_path, ref_vecs)
-            is_cocok = hasil["skor"] >= batas_cocok
+                if not nama_aman:
+                    st.error("Isi nama terlebih dahulu.")
+                else:
+                    path_db = os.path.join(FOTO_DB_DIR, f"{nama_aman}.jpg")
+                    with open(path_db, "wb") as f:
+                        f.write(raw_daftar)
+                    st.session_state.versi_db += 1
+                    st.cache_resource.clear()
+                    st.success(f"Data wajah **{nama_aman}** berhasil disimpan ke database.")
+                    st.rerun()
 
-            now = datetime.now()
-            tgl_str = now.strftime("%Y-%m-%d")
-            jam_str = now.strftime("%H:%M:%S")
-
-            if is_cocok and st.session_state.saved_hash != img_hash:
-                df_rekap = simpan_presensi(df_rekap, hasil["nama"], hasil["skor"], raw_bytes, tgl_str, jam_str)
-                st.session_state.saved_hash = img_hash
-
-            st.session_state.last_result = {
-                "hash": img_hash,
-                "cocok": is_cocok,
-                "nama_terdekat": hasil["nama"],
-                "skor": hasil["skor"],
-                "tanggal": tgl_str,
-                "jam": jam_str,
-                "foto_db": hasil["path"],
-                "foto_cam": raw_bytes
-            }
-            st.session_state.last_hash = img_hash
-
-with col_info:
-    st.subheader("2. Hasil Pencocokan & Status")
-    res = st.session_state.last_result
-    if res is None:
-        st.info("Ambil foto melalui kamera untuk mencatat kehadiran.")
-    elif res["cocok"]:
-        st.success(
-            f"**{res['nama_terdekat']}** — Status: **Hadir** "
-            f"({res['tanggal']} {res['jam']} | Kemiripan: {res['skor']}%)"
-        )
-        c1, c2 = st.columns(2)
-        with c1:
-            st.image(res["foto_cam"], caption="Foto Kamera", width="stretch")
-        with c2:
-            st.image(res["foto_db"], caption=f"Database: {res['nama_terdekat']}", width="stretch")
+    st.divider()
+    st.subheader("Daftar Nama di Database")
+    if daftar_nama_siswa:
+        st.write(", ".join(daftar_nama_siswa))
     else:
-        st.warning(
-            f"**Tidak Cocok** — Kemiripan tertinggi ({res['skor']}%) di bawah batas ({batas_cocok}%)."
+        st.info("Belum ada data wajah. Lakukan scan di menu **Daftar Diri**.")
+
+else:  # menu_aktif == "Presensi"
+    st.title("Presensi — Ambil Foto Absen")
+    st.caption("Ambil foto absen → Cocokkan dengan database Daftar Diri → Cocok = Hadir, Beda = Tidak Cocok.")
+
+    if recognizer is None or not id_to_nama:
+        st.warning("Database wajah masih kosong. Silakan buka menu **Daftar Diri** di sidebar terlebih dahulu.")
+    else:
+        col_p1, col_p2 = st.columns([1.2, 1], gap="large")
+
+        with col_p1:
+            st.subheader("Ambil Foto Absen")
+            foto_absen = st.camera_input("Ambil Foto Absen", key="cam_presensi")
+
+            if foto_absen is not None:
+                raw_bytes = foto_absen.getvalue()
+                img_hash = hash(raw_bytes)
+
+                if st.session_state.last_hash != img_hash:
+                    pil_img = Image.open(io.BytesIO(raw_bytes)).convert("RGB")
+                    img_bgr = cv2.cvtColor(np.array(pil_img), cv2.COLOR_RGB2BGR)
+
+                    hasil = cocokkan_wajah(img_bgr, recognizer, id_to_nama, nama_to_path, ref_vecs)
+                    is_cocok = hasil["skor"] >= batas_cocok
+
+                    now = datetime.now()
+                    tgl_str = now.strftime("%Y-%m-%d")
+                    jam_str = now.strftime("%H:%M:%S")
+
+                    if is_cocok and st.session_state.saved_hash != img_hash:
+                        df_rekap = simpan_presensi(df_rekap, hasil["nama"], hasil["skor"], raw_bytes, tgl_str, jam_str)
+                        st.session_state.saved_hash = img_hash
+
+                    st.session_state.last_result = {
+                        "hash": img_hash,
+                        "cocok": is_cocok,
+                        "nama_terdekat": hasil["nama"],
+                        "skor": hasil["skor"],
+                        "tanggal": tgl_str,
+                        "jam": jam_str,
+                        "foto_db": hasil["path"],
+                        "foto_cam": raw_bytes,
+                        "preview_rgb": hasil["preview_rgb"]
+                    }
+                    st.session_state.last_hash = img_hash
+
+        with col_p2:
+            st.subheader("Status Pencocokan")
+            res = st.session_state.last_result
+            if res is None:
+                st.info("Ambil foto absen melalui kamera untuk mengecek kecocokan.")
+            elif res["cocok"]:
+                st.success(
+                    f"**{res['nama_terdekat']}** — Status: **Hadir** "
+                    f"({res['tanggal']} {res['jam']} | Kemiripan: {res['skor']}%)"
+                )
+                c1, c2 = st.columns(2)
+                with c1:
+                    st.image(res["preview_rgb"], caption="Foto Absen", width="stretch")
+                with c2:
+                    st.image(res["foto_db"], caption=f"Database: {res['nama_terdekat']}", width="stretch")
+            else:
+                st.warning(
+                    f"**Tidak Cocok** — Kemiripan tertinggi ({res['skor']}%) di bawah batas ({batas_cocok}%)."
+                )
+                st.image(res["preview_rgb"], caption="Foto Absen (Tidak Cocok)", width=260)
+
+                pilihan_manual = st.selectbox(
+                    "Pilih Nama Manual (jika ingin dicatat Hadir):",
+                    options=daftar_nama_siswa,
+                    index=daftar_nama_siswa.index(res["nama_terdekat"]) if res["nama_terdekat"] in daftar_nama_siswa else 0,
+                    key=f"pilih_{res['hash']}"
+                )
+                if st.button("Catat Hadir", type="primary", key=f"btn_{res['hash']}"):
+                    df_rekap = simpan_presensi(df_rekap, pilihan_manual, res["skor"], res["foto_cam"], res["tanggal"], res["jam"])
+                    st.session_state.saved_hash = res["hash"]
+                    st.success(f"**{pilihan_manual}** berhasil dicatat **Hadir**.")
+                    st.rerun()
+
+    st.divider()
+
+    col_judul, col_dl = st.columns([3, 1])
+    with col_judul:
+        st.subheader("Rekap Kehadiran")
+    with col_dl:
+        excel_data = buat_file_excel(df_rekap)
+        st.download_button(
+            label="Download Excel (.xlsx)",
+            data=excel_data,
+            file_name=f"Presensi_Pratama_Course_{datetime.now().strftime('%Y-%m-%d')}.xlsx",
+            mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            type="primary",
+            width="stretch"
         )
-        st.image(res["foto_cam"], caption="Foto Kamera", width=260)
 
-        pilihan_manual = st.selectbox(
-            "Pilih Nama Siswa Secara Manual (jika ingin dicatat Hadir):",
-            options=daftar_nama_siswa,
-            index=daftar_nama_siswa.index(res["nama_terdekat"]) if res["nama_terdekat"] in daftar_nama_siswa else 0,
-            key=f"pilih_{res['hash']}"
-        )
-        if st.button("Catat Hadir Sesuai Nama Terpilih", type="primary", key=f"btn_{res['hash']}"):
-            df_rekap = simpan_presensi(df_rekap, pilihan_manual, res["skor"], res["foto_cam"], res["tanggal"], res["jam"])
-            st.session_state.saved_hash = res["hash"]
-            st.success(f"**{pilihan_manual}** berhasil dicatat **Hadir**.")
-            st.rerun()
-
-st.divider()
-
-col_judul, col_dl = st.columns([3, 1])
-with col_judul:
-    st.subheader("Rekap Kehadiran")
-with col_dl:
-    excel_data = buat_file_excel(df_rekap)
-    st.download_button(
-        label="Download Excel (.xlsx)",
-        data=excel_data,
-        file_name=f"Presensi_Pratama_Course_{datetime.now().strftime('%Y-%m-%d')}.xlsx",
-        mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-        type="primary",
-        width="stretch"
-    )
-
-st.dataframe(df_rekap.iloc[::-1], width="stretch", hide_index=True)
+    st.dataframe(df_rekap.iloc[::-1], width="stretch", hide_index=True)
