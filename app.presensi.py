@@ -73,10 +73,14 @@ def muat_database_foto(folder_db: str):
             continue
 
         fitur = siapkan_fitur_wajah(img_bgr)
+        hist = cv2.calcHist([fitur], [0], None, [64], [0, 256])
+        cv2.normalize(hist, hist)
+
         data_siswa.append({
             "nama": nama_siswa,
             "path": full_path,
-            "fitur": fitur
+            "fitur": fitur,
+            "hist": hist
         })
 
     return data_siswa
@@ -84,20 +88,32 @@ def muat_database_foto(folder_db: str):
 
 def cocokkan_dengan_database(img_bgr: np.ndarray, data_siswa: list):
     """Mencocokkan foto kamera ke database foto siswa dan mengembalikan kecocokan terbaik."""
-    fitur_kamera = siapkan_fitur_wajah(img_bgr).astype(np.float32)
+    fitur_cam = siapkan_fitur_wajah(img_bgr)
+    hist_cam = cv2.calcHist([fitur_cam], [0], None, [64], [0, 256])
+    cv2.normalize(hist_cam, hist_cam)
+
+    cam_f = fitur_cam.astype(np.float32)
 
     terbaik = None
-    jarak_terkecil = float("inf")
+    skor_terbaik = -1.0
 
     for item in data_siswa:
-        fitur_db = item["fitur"].astype(np.float32)
-        jarak = float(np.mean(np.abs(fitur_kamera - fitur_db)))
-        if jarak < jarak_terkecil:
-            jarak_terkecil = jarak
+        db_f = item["fitur"].astype(np.float32)
+        # Selisih intensitas piksel (0 = identik)
+        mae = float(np.mean(np.abs(cam_f - db_f)))
+        skor_piksel = max(0.0, 100.0 - (mae * 1.45))
+
+        # Korelasi histogram (-1 s/d 1 -> dikonversi ke 0 s/d 100)
+        corr = float(cv2.compareHist(hist_cam, item["hist"], cv2.HISTCMP_CORREL))
+        skor_hist = max(0.0, min(100.0, ((corr + 1.0) / 2.0) * 100.0))
+
+        # Gabungan bobot kemiripan
+        skor_gabungan = round((0.65 * skor_piksel) + (0.35 * skor_hist), 1)
+        if skor_gabungan > skor_terbaik:
+            skor_terbaik = skor_gabungan
             terbaik = item
 
-    skor_persen = max(0.0, min(100.0, round(100.0 - (jarak_terkecil * 1.4), 1)))
-    return terbaik, skor_persen
+    return terbaik, skor_terbaik
 
 
 def buat_file_excel(df: pd.DataFrame) -> bytes:
@@ -115,8 +131,18 @@ def buat_file_excel(df: pd.DataFrame) -> bytes:
 if os.path.exists(LOGO_PATH):
     st.sidebar.image(LOGO_PATH, width="stretch")
 
+st.sidebar.title("Pengaturan Presensi")
+ambang_cocok = st.sidebar.slider(
+    "Batas Minimal Kemiripan (%)",
+    min_value=40.0,
+    max_value=95.0,
+    value=68.0,
+    step=1.0,
+    help="Jika kemiripan di bawah batas ini, hasil akan ditandai Tidak Cocok."
+)
+
 st.title("Presensi Kamera — Pratama Course")
-st.caption("Ambil foto lewat kamera → Otomatis Hadir → Cocokkan database foto → Nama sesuai nama file foto.")
+st.caption("Ambil foto lewat kamera → Cocokkan dengan database foto → Mirip = Hadir (sesuai nama file), Beda/Tidak Mirip = Tidak Cocok.")
 
 data_siswa = muat_database_foto(FOTO_DB_DIR)
 if not data_siswa:
@@ -155,53 +181,68 @@ with col_cam:
             pil_img = Image.open(io.BytesIO(raw_bytes)).convert("RGB")
             img_bgr = cv2.cvtColor(np.array(pil_img), cv2.COLOR_RGB2BGR)
 
-            # Ada foto -> langsung Hadir, lalu cocokkan dengan database foto
             cocok, skor = cocokkan_dengan_database(img_bgr, data_siswa)
-            nama_terdeteksi = cocok["nama"]
+            is_cocok = (cocok is not None) and (skor >= ambang_cocok)
 
             now = datetime.now()
             tgl_str = now.strftime("%Y-%m-%d")
             jam_str = now.strftime("%H:%M:%S")
             stamp = now.strftime("%Y%m%d_%H%M%S")
 
-            nama_aman = "".join(
-                c if c.isalnum() or c in (" ", "_", "-") else "_" for c in nama_terdeteksi
-            ).strip().replace(" ", "_")
-            nama_bukti = f"{nama_aman}_{stamp}.jpg"
-            path_bukti = os.path.join(LOG_DIR, nama_bukti)
+            if is_cocok:
+                nama_tampil = cocok["nama"]
+                status_tampil = "Hadir"
+                nama_aman = "".join(
+                    c if c.isalnum() or c in (" ", "_", "-") else "_" for c in nama_tampil
+                ).strip().replace(" ", "_")
+                nama_bukti = f"{nama_aman}_{stamp}.jpg"
+                path_bukti = os.path.join(LOG_DIR, nama_bukti)
 
-            with open(path_bukti, "wb") as f:
-                f.write(raw_bytes)
+                with open(path_bukti, "wb") as f:
+                    f.write(raw_bytes)
 
-            baris_baru = pd.DataFrame([{
-                "Tanggal": tgl_str,
-                "Jam": jam_str,
-                "Nama Siswa": nama_terdeteksi,
-                "Status": "Hadir",
-                "Kemiripan (%)": skor,
-                "Bukti Foto": nama_bukti
-            }])
+                baris_baru = pd.DataFrame([{
+                    "Tanggal": tgl_str,
+                    "Jam": jam_str,
+                    "Nama Siswa": nama_tampil,
+                    "Status": "Hadir",
+                    "Kemiripan (%)": skor,
+                    "Bukti Foto": nama_bukti
+                }])
 
-            df_rekap = pd.concat([df_rekap, baris_baru], ignore_index=True)
-            df_rekap.to_csv(CSV_PATH, index=False)
+                df_rekap = pd.concat([df_rekap, baris_baru], ignore_index=True)
+                df_rekap.to_csv(CSV_PATH, index=False)
+
+                st.session_state.last_result = {
+                    "cocok": True,
+                    "nama": nama_tampil,
+                    "status": "Hadir",
+                    "skor": skor,
+                    "tanggal": tgl_str,
+                    "jam": jam_str,
+                    "foto_db": cocok["path"],
+                    "foto_cam": raw_bytes
+                }
+            else:
+                st.session_state.last_result = {
+                    "cocok": False,
+                    "nama": "Tidak Cocok",
+                    "status": "Tidak Cocok",
+                    "skor": skor,
+                    "tanggal": tgl_str,
+                    "jam": jam_str,
+                    "foto_db": cocok["path"] if cocok else None,
+                    "foto_cam": raw_bytes
+                }
 
             st.session_state.last_hash = img_hash
-            st.session_state.last_result = {
-                "nama": nama_terdeteksi,
-                "status": "Hadir",
-                "skor": skor,
-                "tanggal": tgl_str,
-                "jam": jam_str,
-                "foto_db": cocok["path"],
-                "foto_cam": raw_bytes
-            }
 
 with col_info:
     st.subheader("2. Hasil Pencocokan & Status")
     res = st.session_state.last_result
     if res is None:
         st.info("Ambil foto melalui kamera untuk mencatat kehadiran.")
-    else:
+    elif res["cocok"]:
         st.success(
             f"**{res['nama']}** — Status: **{res['status']}** "
             f"({res['tanggal']} {res['jam']} | Kemiripan: {res['skor']}%)"
@@ -211,6 +252,12 @@ with col_info:
             st.image(res["foto_cam"], caption="Foto Kamera", width="stretch")
         with c2:
             st.image(res["foto_db"], caption=f"Database: {res['nama']}", width="stretch")
+    else:
+        st.error(
+            f"**Tidak Cocok** — Foto yang diambil beda / tidak cukup mirip dengan database "
+            f"(Kemiripan tertinggi: {res['skor']}% < batas {ambang_cocok}%)."
+        )
+        st.image(res["foto_cam"], caption="Foto Kamera (Tidak Cocok)", width=280)
 
 st.divider()
 
