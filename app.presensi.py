@@ -394,6 +394,31 @@ def hapus_bukti_foto(nama_bukti: str):
             pass
 
 
+def bersihkan_df_rekap(df: pd.DataFrame) -> pd.DataFrame:
+    kolom_rekap = ["Tanggal", "Jam", "Nama Siswa", "Status", "Kemiripan (%)", "Bukti Foto"]
+    if df is None or df.empty:
+        return pd.DataFrame(columns=kolom_rekap)
+
+    df_clean = df.copy()
+    for col in kolom_rekap:
+        if col not in df_clean.columns:
+            df_clean[col] = ""
+    df_clean = df_clean[kolom_rekap]
+
+    df_clean["Tanggal"] = df_clean["Tanggal"].astype(str).str.strip()
+    df_clean["Nama Siswa"] = df_clean["Nama Siswa"].astype(str).str.strip()
+
+    mask_valid = (
+        df_clean["Tanggal"].notna()
+        & (df_clean["Tanggal"] != "")
+        & (df_clean["Tanggal"].str.lower() != "nan")
+        & df_clean["Nama Siswa"].notna()
+        & (df_clean["Nama Siswa"] != "")
+        & (df_clean["Nama Siswa"].str.lower() != "nan")
+    )
+    return df_clean[mask_valid].reset_index(drop=True)
+
+
 def nama_sheet_aman(judul: str, dipakai: set) -> str:
     bersih = "".join(c for c in str(judul) if c not in r'[]:*?/\\').strip()
     if not bersih:
@@ -411,25 +436,35 @@ def nama_sheet_aman(judul: str, dipakai: set) -> str:
 
 def buat_file_excel_per_tanggal(df: pd.DataFrame) -> bytes:
     """Membuat file Excel (.xlsx) yang dikelompokkan per tanggal (satu sheet per tanggal)."""
+    df_aman = bersihkan_df_rekap(df)
     output = io.BytesIO()
     sheet_terpakai = set()
 
-    with pd.ExcelWriter(output, engine="openpyxl") as writer:
-        if df.empty:
-            kosong_df = pd.DataFrame(columns=["Tanggal", "Jam", "Nama Siswa", "Status", "Kemiripan (%)", "Bukti Foto"])
-            kosong_df.to_excel(writer, index=False, sheet_name=nama_sheet_aman("Rekap", sheet_terpakai))
-        else:
-            tanggal_unik = sorted(df["Tanggal"].astype(str).unique(), reverse=True)
-            for tgl in tanggal_unik:
-                sub_df = df[df["Tanggal"].astype(str) == tgl].copy()
-                ws_name = nama_sheet_aman(tgl, sheet_terpakai)
-                sub_df.to_excel(writer, index=False, sheet_name=ws_name)
-                ws = writer.sheets[ws_name]
-                for col_cells in ws.columns:
-                    lebar_maks = max(len(str(cell.value or "")) for cell in col_cells)
-                    ws.column_dimensions[col_cells[0].column_letter].width = max(lebar_maks + 4, 14)
+    try:
+        with pd.ExcelWriter(output, engine="openpyxl") as writer:
+            if df_aman.empty:
+                kosong_df = pd.DataFrame(
+                    columns=["Tanggal", "Jam", "Nama Siswa", "Status", "Kemiripan (%)", "Bukti Foto"]
+                )
+                kosong_df.to_excel(writer, index=False, sheet_name=nama_sheet_aman("Rekap", sheet_terpakai))
+            else:
+                tanggal_unik = sorted(df_aman["Tanggal"].unique(), reverse=True)
+                for tgl in tanggal_unik:
+                    sub_df = df_aman[df_aman["Tanggal"] == tgl].copy()
+                    ws_name = nama_sheet_aman(tgl, sheet_terpakai)
+                    sub_df.to_excel(writer, index=False, sheet_name=ws_name)
+                    ws = writer.sheets.get(ws_name)
+                    if ws is not None:
+                        for col_cells in ws.columns:
+                            lebar_maks = max(len(str(cell.value or "")) for cell in col_cells)
+                            ws.column_dimensions[col_cells[0].column_letter].width = max(lebar_maks + 4, 14)
 
-    return output.getvalue()
+        return output.getvalue()
+    except Exception:
+        fallback_out = io.BytesIO()
+        with pd.ExcelWriter(fallback_out, engine="openpyxl") as writer:
+            df_aman.to_excel(writer, index=False, sheet_name="Rekap_Presensi")
+        return fallback_out.getvalue()
 
 
 if "versi_db" not in st.session_state:
@@ -468,11 +503,13 @@ st.sidebar.info(f"Database Terdaftar: **{len(daftar_nama_siswa)} orang**")
 
 kolom_rekap = ["Tanggal", "Jam", "Nama Siswa", "Status", "Kemiripan (%)", "Bukti Foto"]
 if os.path.exists(CSV_PATH):
-    df_rekap = pd.read_csv(CSV_PATH)
-    for col in kolom_rekap:
-        if col not in df_rekap.columns:
-            df_rekap[col] = ""
-    df_rekap = df_rekap[kolom_rekap]
+    try:
+        df_raw = pd.read_csv(CSV_PATH, dtype=str)
+        df_rekap = bersihkan_df_rekap(df_raw)
+        df_rekap.to_csv(CSV_PATH, index=False)
+    except Exception:
+        df_rekap = pd.DataFrame(columns=kolom_rekap)
+        df_rekap.to_csv(CSV_PATH, index=False)
 else:
     df_rekap = pd.DataFrame(columns=kolom_rekap)
     df_rekap.to_csv(CSV_PATH, index=False)
