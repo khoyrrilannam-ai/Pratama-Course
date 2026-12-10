@@ -34,10 +34,15 @@ DAFTAR_DIRI_DB_PATH = os.path.join(LOG_DIR, "database_daftar_diri.json")
 DAFTAR_DIRI_FOTO_DIR = os.path.join(LOG_DIR, "foto_daftar_diri")
 PENDAFTARAN_SISWA_PATH = os.path.join(LOG_DIR, "pendaftaran_siswa_baru.json")
 E_RAPORT_PATH = os.path.join(LOG_DIR, "e_raport_pratama_course.json")
+KEUANGAN_TUTOR_PATH = os.path.join(LOG_DIR, "keuangan_tutor_pratama_course.json")
 KONTAK_ORTU_PATH = os.path.join(LOG_DIR, "kontak_ortu.json")
 KEUANGAN_CFG_PATH = os.path.join(LOG_DIR, "keuangan_config.json")
 BUKTI_BAYAR_DIR = os.path.join(LOG_DIR, "bukti_pembayaran")
 KEUANGAN_CSV_PATH = os.path.join(LOG_DIR, "rekap_keuangan.csv")
+
+TARGET_PERTEMUAN_TUTOR_BULAN = 12
+PERSEN_GAJI_TRAINING = 15.0
+PERSEN_GAJI_SENIOR = 20.0
 
 OPSI_AREA_TUTOR = [
     "Presensi Area Pratama Course",
@@ -376,6 +381,236 @@ def muat_e_raport() -> list:
 
 def simpan_e_raport(data_list: list):
     simpan_json_aman(E_RAPORT_PATH, data_list)
+
+
+def muat_keuangan_tutor() -> dict:
+    """Membaca data keuangan & performa tutor yang dikelola Administrator."""
+    data = muat_json_aman(KEUANGAN_TUTOR_PATH, {})
+    return data if isinstance(data, dict) else {}
+
+
+def simpan_keuangan_tutor(data: dict):
+    simpan_json_aman(KEUANGAN_TUTOR_PATH, data)
+
+
+def profil_default_tutor(nama_tutor: str) -> dict:
+    return {
+        "nama_tutor": nama_tutor,
+        "masa_kerja_kategori": "Training (<= 6 bulan)",
+        "total_pendapatan_acuan": 3000000,
+        "bonus_ide_pembelajaran": 0,
+        "bonus_karakter_anak_ortu": 0,
+        "bonus_thr": 0,
+        "skor_ide_pembelajaran": 4,
+        "skor_karakter_anak_ortu": 4,
+        "skor_kedisiplinan": 4,
+        "catatan_performa": "",
+        "diperbarui_oleh": "Administrator",
+        "waktu_update_wib": waktu_wib_sekarang().strftime("%Y-%m-%d %H:%M:%S"),
+    }
+
+
+def ambil_profil_tutor(keu_tutor_db: dict, nama_tutor: str) -> dict:
+    kunci = normalisasi_nama_kunci(nama_tutor)
+    for k, v in keu_tutor_db.items():
+        if isinstance(v, dict) and (
+            normalisasi_nama_kunci(k) == kunci
+            or normalisasi_nama_kunci(v.get("nama_tutor", "")) == kunci
+        ):
+            merged = profil_default_tutor(nama_tutor)
+            merged.update(v)
+            merged["nama_tutor"] = nama_tutor
+            return merged
+    return profil_default_tutor(nama_tutor)
+
+
+def hitung_kehadiran_tutor_bulan(df_rekap_data: pd.DataFrame, nama_tutor: str, periode_ym: str) -> tuple[int, int]:
+    """Menghitung jumlah kehadiran tutor pada periode YYYY-MM dan rasio pertemuan (maks 12/bulan)."""
+    if not nama_tutor or df_rekap_data is None or df_rekap_data.empty:
+        return 0, 0
+
+    kunci_target = normalisasi_nama_kunci(nama_tutor)
+    df_sub = df_rekap_data[
+        (df_rekap_data["Nama"].apply(normalisasi_nama_kunci) == kunci_target)
+        & (df_rekap_data["Tanggal"].astype(str).str.startswith(periode_ym))
+    ]
+    if "Status Kehadiran" in df_sub.columns and not df_sub.empty:
+        df_hadir = df_sub[df_sub["Status Kehadiran"].astype(str).str.lower() == "hadir"]
+    else:
+        df_hadir = df_sub
+
+    jumlah_hadir = int(len(df_hadir))
+    pertemuan_terhitung = min(jumlah_hadir, TARGET_PERTEMUAN_TUTOR_BULAN)
+    return jumlah_hadir, pertemuan_terhitung
+
+
+def hitung_rincian_gaji_tutor(profil: dict, jumlah_hadir: int, pertemuan_terhitung: int) -> dict:
+    """Menghitung gaji pokok (15% training <=6 bln, 20% >6 bln, target 12 pertemuan/bulan) + bonus."""
+    kategori = str(profil.get("masa_kerja_kategori", "Training (<= 6 bulan)"))
+    is_senior = ("lebih" in kategori.lower()) or ("> 6" in kategori.lower()) or ("senior" in kategori.lower())
+    persen_gaji = PERSEN_GAJI_SENIOR if is_senior else PERSEN_GAJI_TRAINING
+    label_masa_kerja = "> 6 bulan (Maksimal 20%)" if is_senior else "Training 6 bulan (Minimal 15%)"
+
+    total_pendapatan = float(profil.get("total_pendapatan_acuan", 0) or 0)
+    gaji_penuh_12_pertemuan = total_pendapatan * (persen_gaji / 100.0)
+    rasio_pertemuan = float(pertemuan_terhitung) / float(TARGET_PERTEMUAN_TUTOR_BULAN)
+    gaji_pokok = int(round(gaji_penuh_12_pertemuan * rasio_pertemuan))
+
+    bonus_ide = int(profil.get("bonus_ide_pembelajaran", 0) or 0)
+    bonus_karakter = int(profil.get("bonus_karakter_anak_ortu", 0) or 0)
+    bonus_thr = int(profil.get("bonus_thr", 0) or 0)
+    total_bonus = bonus_ide + bonus_karakter + bonus_thr
+    total_gaji_diterima = gaji_pokok + total_bonus
+
+    return {
+        "label_masa_kerja": label_masa_kerja,
+        "persen_gaji": persen_gaji,
+        "total_pendapatan": int(round(total_pendapatan)),
+        "gaji_penuh_12_pertemuan": int(round(gaji_penuh_12_pertemuan)),
+        "jumlah_hadir": int(jumlah_hadir),
+        "pertemuan_terhitung": int(pertemuan_terhitung),
+        "target_pertemuan": TARGET_PERTEMUAN_TUTOR_BULAN,
+        "rasio_pertemuan": rasio_pertemuan,
+        "gaji_pokok": gaji_pokok,
+        "bonus_ide": bonus_ide,
+        "bonus_karakter": bonus_karakter,
+        "bonus_thr": bonus_thr,
+        "total_bonus": total_bonus,
+        "total_gaji_diterima": total_gaji_diterima,
+    }
+
+
+def buat_pdf_slip_gaji_tutor(
+    nama_tutor: str,
+    periode_label: str,
+    tanggal_cetak_str: str,
+    rincian: dict,
+    profil: dict
+) -> bytes:
+    with tempfile.TemporaryDirectory() as tmp_dir:
+        ttd_bersih = siapkan_gambar_ttd_bersih(TTD_PATH, tmp_dir)
+
+        pdf = ERaportPDF(logo_path=LOGO_PATH, orientation="P", unit="mm", format="A4")
+        pdf.set_margins(left=14, top=14, right=14)
+        pdf.set_auto_page_break(auto=True, margin=16)
+        pdf.add_page()
+
+        w_eff = max(80.0, float(pdf.w - pdf.l_margin - pdf.r_margin))
+
+        pdf.set_font("Helvetica", "B", 12)
+        pdf.set_text_color(20, 52, 108)
+        pdf.cell(w_eff, 7.5, teks_aman_pdf("SLIP GAJI & APRESIASI TUTOR - PRATAMA COURSE"), ln=True)
+        pdf.ln(1.5)
+
+        identitas = [
+            ("Nama Tutor", nama_tutor),
+            ("Periode Gaji", periode_label),
+            ("Status Masa Kerja", rincian["label_masa_kerja"]),
+            ("Kehadiran Bulan Ini", f"{rincian['jumlah_hadir']}x hadir (Terhitung {rincian['pertemuan_terhitung']}/{rincian['target_pertemuan']} pertemuan)"),
+        ]
+        w_lbl = 56.0
+        w_val = w_eff - w_lbl
+        pdf.set_draw_color(205, 215, 232)
+        for idx_i, (lbl, val) in enumerate(identitas):
+            bg_val = (249, 251, 255) if idx_i % 2 == 0 else (255, 255, 255)
+            pdf.set_x(pdf.l_margin)
+            pdf.set_font("Helvetica", "B", 9)
+            pdf.set_fill_color(236, 242, 251)
+            pdf.set_text_color(25, 45, 80)
+            pdf.cell(w_lbl, 6.8, teks_aman_pdf(f" {lbl}"), border=1, align="L", fill=True)
+
+            pdf.set_font("Helvetica", "", 9)
+            pdf.set_fill_color(*bg_val)
+            pdf.set_text_color(25, 25, 25)
+            pdf.cell(w_val, 6.8, teks_aman_pdf(f" {val}")[:75], border=1, align="L", fill=True)
+            pdf.ln(6.8)
+
+        pdf.ln(3.5)
+        pdf.set_x(pdf.l_margin)
+        pdf.set_fill_color(28, 66, 128)
+        pdf.set_text_color(255, 255, 255)
+        pdf.set_font("Helvetica", "B", 9.5)
+        pdf.cell(w_eff - 48.0, 7.2, teks_aman_pdf("  Komponen Pendapatan / Apresiasi"), border=1, align="L", fill=True)
+        pdf.cell(48.0, 7.2, teks_aman_pdf("Nominal"), border=1, align="R", fill=True)
+        pdf.ln(7.2)
+
+        komponen_rows = [
+            (
+                f"Gaji Pokok ({rincian['persen_gaji']:.0f}% x {format_rupiah(rincian['total_pendapatan'])} | {rincian['pertemuan_terhitung']}/12 pertemuan)",
+                format_rupiah(rincian["gaji_pokok"])
+            ),
+            ("Bonus 1: Ide pembelajaran", format_rupiah(rincian["bonus_ide"])),
+            ("Bonus 2: Pemahaman karakter mendalam mengenai anak dan orang tua", format_rupiah(rincian["bonus_karakter"])),
+            ("Bonus 3: THR (Hari raya)", format_rupiah(rincian["bonus_thr"])),
+            ("Subtotal Bonus & Apresiasi", format_rupiah(rincian["total_bonus"])),
+        ]
+        for idx_k, (uraian, nom_str) in enumerate(komponen_rows):
+            bg_k = (249, 251, 255) if idx_k % 2 == 0 else (255, 255, 255)
+            is_sub = idx_k == len(komponen_rows) - 1
+            pdf.set_x(pdf.l_margin)
+            pdf.set_font("Helvetica", "B" if is_sub else "", 8.8)
+            pdf.set_fill_color(*bg_k)
+            pdf.set_text_color(25, 25, 25)
+            pdf.cell(w_eff - 48.0, 6.8, teks_aman_pdf(f" {uraian}")[:78], border=1, align="L", fill=True)
+            pdf.cell(48.0, 6.8, teks_aman_pdf(f"{nom_str} "), border=1, align="R", fill=True)
+            pdf.ln(6.8)
+
+        pdf.ln(2.0)
+        pdf.set_x(pdf.l_margin)
+        pdf.set_fill_color(230, 244, 236)
+        pdf.set_draw_color(120, 175, 140)
+        pdf.set_text_color(20, 74, 42)
+        pdf.set_font("Helvetica", "B", 10.0)
+        pdf.cell(w_eff - 48.0, 8.2, teks_aman_pdf(" TOTAL GAJI DITERIMA"), border=1, align="L", fill=True)
+        pdf.cell(48.0, 8.2, teks_aman_pdf(f"{format_rupiah(rincian['total_gaji_diterima'])} "), border=1, align="R", fill=True)
+        pdf.ln(10.5)
+
+        catatan_perf = str(profil.get("catatan_performa", "") or "").strip()
+        if catatan_perf:
+            pdf.set_x(pdf.l_margin)
+            pdf.set_font("Helvetica", "B", 9.0)
+            pdf.set_text_color(28, 56, 104)
+            pdf.cell(w_eff, 5.5, teks_aman_pdf("Catatan Performa dari Administrator:"), ln=True)
+            pdf.set_x(pdf.l_margin)
+            pdf.set_font("Helvetica", "", 9.0)
+            pdf.set_text_color(30, 30, 30)
+            pdf.multi_cell(w_eff, 5.0, teks_aman_pdf(catatan_perf))
+            pdf.ln(3.0)
+
+        tgl_ttd_indo = format_tanggal_indonesia(tanggal_cetak_str)
+        w_ttd_box = 86.0
+        x_ttd = pdf.l_margin + w_eff - w_ttd_box
+
+        if pdf.get_y() + 42.0 > (pdf.h - pdf.b_margin):
+            pdf.add_page()
+
+        y_ttd = pdf.get_y() + 1.0
+        pdf.set_text_color(25, 35, 50)
+
+        pdf.set_xy(x_ttd, y_ttd)
+        pdf.set_font("Helvetica", "", 9.2)
+        pdf.cell(w_ttd_box, 5.2, teks_aman_pdf(f"Terbanggi Besar, {tgl_ttd_indo}"), border=0, align="C")
+
+        pdf.set_xy(x_ttd, y_ttd + 5.2)
+        pdf.set_font("Helvetica", "", 9.0)
+        pdf.cell(w_ttd_box, 5.0, teks_aman_pdf("Mengetahui, Pimpinan / Administrator"), border=0, align="C")
+
+        y_img_ttd = y_ttd + 10.8
+        if ttd_bersih and os.path.exists(ttd_bersih):
+            try:
+                pdf.image(ttd_bersih, x=x_ttd + 18.0, y=y_img_ttd, w=50.0, h=15.0)
+            except Exception:
+                pass
+
+        y_nama_ttd = y_img_ttd + 16.2
+        pdf.set_xy(x_ttd, y_nama_ttd)
+        pdf.set_font("Helvetica", "BU", 9.5)
+        pdf.cell(w_ttd_box, 5.5, teks_aman_pdf("Adi Putra Pratama, A. P. Par"), border=0, align="C")
+
+        out = pdf.output()
+        if isinstance(out, (bytes, bytearray)):
+            return bytes(out)
+        return str(out).encode("latin-1", errors="replace")
 
 
 def tampilkan_konten_e_raport(item_r: dict, tgl_unduh_str: str, key_prefix: str):
@@ -1807,9 +2042,9 @@ role_aktif = st.session_state.user_role
 if role_aktif == "Siswa":
     menu_tersedia = ["Presensi", "Keuangan", "Laporan Pembelajaran"]
 elif role_aktif == "Tutor":
-    menu_tersedia = ["Presensi", "Daftar Diri", "E-Raport Pratama Course"]
+    menu_tersedia = ["Presensi", "Daftar Diri", "E-Raport Pratama Course", "Apresiasi"]
 else:
-    menu_tersedia = ["Presensi", "Daftar Diri", "Keuangan", "E-Raport Pratama Course"]
+    menu_tersedia = ["Presensi", "Daftar Diri", "Keuangan", "Keuangan Tutor", "E-Raport Pratama Course"]
 
 if os.path.exists(LOGO_PATH):
     st.sidebar.image(LOGO_PATH, width="stretch")
@@ -1908,6 +2143,377 @@ if menu_aktif == "Laporan Pembelajaran":
                         tgl_unduh_str=tgl_unduh_lap,
                         key_prefix=f"dl_raport_siswa_{idx_lap}_{item_lap.get('id', idx_lap)}"
                     )
+
+elif menu_aktif == "Apresiasi":
+    if role_aktif != "Tutor":
+        st.error("Menu **Apresiasi** khusus untuk peran **Tutor**.")
+        st.stop()
+
+    now_wib_apr = waktu_wib_sekarang()
+    db_dd_apr = muat_db_daftar_diri()
+    keu_tutor_db = muat_keuangan_tutor()
+
+    kandidat_tutor_apr = [
+        n for n in sorted(list(db_dd_apr.keys()))
+        if db_dd_apr[n].get("jenis_kelas", "Reguler") == "Tutor"
+    ]
+    for v_t in keu_tutor_db.values():
+        if isinstance(v_t, dict):
+            nm_t = str(v_t.get("nama_tutor", "")).strip()
+            if nm_t and nm_t not in kandidat_tutor_apr:
+                kandidat_tutor_apr.append(nm_t)
+
+    st.title("Apresiasi — Gaji, Bonus & Slip Gaji Tutor")
+    st.caption(
+        "Perhitungan gaji 1 bulan berdasarkan presensi (target **12x pertemuan/bulan**): "
+        "**Training 6 bulan = 15%** total pendapatan, **> 6 bulan = 20%** total pendapatan."
+    )
+
+    if not kandidat_tutor_apr:
+        st.warning(
+            "Belum ada data Tutor di database **Daftar Diri** maupun pengaturan **Keuangan Tutor** Administrator."
+        )
+    else:
+        col_ap1, col_ap2 = st.columns(2)
+        with col_ap1:
+            tutor_pilih_apr = st.selectbox(
+                "Nama Tutor",
+                options=kandidat_tutor_apr,
+                index=0,
+                key="apr_pilih_tutor"
+            )
+        with col_ap2:
+            opsi_ym_apr = []
+            for offset_bln in range(0, 6):
+                thn_b = now_wib_apr.year
+                bln_b = now_wib_apr.month - offset_bln
+                while bln_b <= 0:
+                    bln_b += 12
+                    thn_b -= 1
+                ym_str = f"{thn_b:04d}-{bln_b:02d}"
+                label_bln = f"{BULAN_ID.get(bln_b, str(bln_b))} {thn_b}"
+                opsi_ym_apr.append((ym_str, label_bln))
+
+            periode_pilih_apr = st.selectbox(
+                "Periode Bulan Presensi & Gaji",
+                options=[x[0] for x in opsi_ym_apr],
+                format_func=lambda ym: dict(opsi_ym_apr).get(ym, ym),
+                index=0,
+                key="apr_pilih_periode"
+            )
+
+        profil_apr = ambil_profil_tutor(keu_tutor_db, tutor_pilih_apr)
+        jumlah_hadir_apr, pertemuan_terhitung_apr = hitung_kehadiran_tutor_bulan(
+            df_rekap, tutor_pilih_apr, periode_pilih_apr
+        )
+        rincian_apr = hitung_rincian_gaji_tutor(
+            profil_apr, jumlah_hadir_apr, pertemuan_terhitung_apr
+        )
+        periode_label_apr = dict(opsi_ym_apr).get(periode_pilih_apr, periode_pilih_apr)
+
+        m_ap1, m_ap2, m_ap3, m_ap4 = st.columns(4)
+        m_ap1.metric("Presensi Bulan Ini", f"{jumlah_hadir_apr}x hadir")
+        m_ap2.metric("Pertemuan Terhitung", f"{pertemuan_terhitung_apr} / {TARGET_PERTEMUAN_TUTOR_BULAN}")
+        m_ap3.metric("Gaji Pokok", format_rupiah(rincian_apr["gaji_pokok"]))
+        m_ap4.metric("Total Gaji Diterima", format_rupiah(rincian_apr["total_gaji_diterima"]))
+
+        st.divider()
+
+        col_rinc1, col_rinc2 = st.columns(2, gap="large")
+        with col_rinc1:
+            with st.container(border=True):
+                st.subheader("Rincian Perhitungan Gaji Pokok")
+                st.write(f"• **Status Masa Kerja:** {rincian_apr['label_masa_kerja']}")
+                st.write(f"• **Persentase Gaji:** {rincian_apr['persen_gaji']:.0f}% dari Total Pendapatan")
+                st.write(f"• **Total Pendapatan Acuan:** {format_rupiah(rincian_apr['total_pendapatan'])}")
+                st.write(f"• **Gaji Penuh (12 Pertemuan):** {format_rupiah(rincian_apr['gaji_penuh_12_pertemuan'])}")
+                st.write(
+                    f"• **Proporsi Kehadiran:** {rincian_apr['pertemuan_terhitung']}/{rincian_apr['target_pertemuan']} "
+                    f"({rincian_apr['rasio_pertemuan'] * 100:.1f}%)"
+                )
+                st.markdown(f"**Gaji Pokok Diterima:** `{format_rupiah(rincian_apr['gaji_pokok'])}`")
+
+        with col_rinc2:
+            with st.container(border=True):
+                st.subheader("Aturan Bonus & Apresiasi")
+                st.write(f"• **1. Ide pembelajaran:** `{format_rupiah(rincian_apr['bonus_ide'])}`")
+                st.write(
+                    f"• **2. Pemahaman karakter mendalam mengenai anak dan orang tua:** "
+                    f"`{format_rupiah(rincian_apr['bonus_karakter'])}`"
+                )
+                st.write(f"• **3. THR (Hari raya):** `{format_rupiah(rincian_apr['bonus_thr'])}`")
+                st.markdown(f"**Total Bonus:** `{format_rupiah(rincian_apr['total_bonus'])}`")
+                st.success(f"**Total Gaji & Apresiasi:** {format_rupiah(rincian_apr['total_gaji_diterima'])}")
+
+        if str(profil_apr.get("catatan_performa", "") or "").strip():
+            st.info(f"**Catatan Performa dari Administrator:** {profil_apr['catatan_performa']}")
+
+        st.divider()
+        st.subheader("Unduh Slip Gaji (.pdf)")
+        pdf_slip_bytes = buat_pdf_slip_gaji_tutor(
+            nama_tutor=tutor_pilih_apr,
+            periode_label=periode_label_apr,
+            tanggal_cetak_str=now_wib_apr.strftime("%Y-%m-%d"),
+            rincian=rincian_apr,
+            profil=profil_apr
+        )
+        nama_file_slip = "".join(
+            c if c.isalnum() or c in (" ", "_", "-") else "_"
+            for c in tutor_pilih_apr
+        ).strip().replace(" ", "_")
+        st.download_button(
+            label="Download Slip Gaji (.pdf)",
+            data=pdf_slip_bytes,
+            file_name=f"Slip_Gaji_Tutor_{nama_file_slip}_{periode_pilih_apr}.pdf",
+            mime="application/pdf",
+            type="primary",
+            key="btn_download_slip_gaji_tutor"
+        )
+
+elif menu_aktif == "Keuangan Tutor":
+    if role_aktif != "Administrator":
+        st.error("Akses ditolak. Menu **Keuangan Tutor** khusus untuk **Administrator**.")
+        st.stop()
+
+    now_wib_kt = waktu_wib_sekarang()
+    db_dd_kt = muat_db_daftar_diri()
+    keu_tutor_db = muat_keuangan_tutor()
+
+    kandidat_tutor_kt = [
+        n for n in sorted(list(db_dd_kt.keys()))
+        if db_dd_kt[n].get("jenis_kelas", "Reguler") == "Tutor"
+    ]
+    for k_t, v_t in keu_tutor_db.items():
+        nm_t = str(v_t.get("nama_tutor", k_t) if isinstance(v_t, dict) else k_t).strip()
+        if nm_t and nm_t not in kandidat_tutor_kt:
+            kandidat_tutor_kt.append(nm_t)
+
+    st.title("Keuangan Tutor — Gaji, Bonus & Performa Tutor")
+    st.caption(
+        "Kelola komponen gaji pokok (15% training <= 6 bulan, 20% > 6 bulan, basis **12 pertemuan/bulan**), "
+        "bonus (1. Ide pembelajaran, 2. Pemahaman karakter mendalam mengenai anak dan orang tua, 3. THR), "
+        "serta penilaian performa Tutor."
+    )
+
+    if not kandidat_tutor_kt:
+        st.warning(
+            "Belum ada Tutor terdaftar di database **Daftar Diri**. Tambahkan nama dengan jenis kelas **Tutor** di menu **Daftar Diri** terlebih dahulu."
+        )
+    else:
+        col_kt_top1, col_kt_top2 = st.columns(2)
+        with col_kt_top1:
+            tutor_pilih_kt = st.selectbox(
+                "Pilih Tutor",
+                options=kandidat_tutor_kt,
+                index=0,
+                key="kt_pilih_tutor"
+            )
+        with col_kt_top2:
+            opsi_ym_kt = []
+            for offset_bln in range(0, 6):
+                thn_b = now_wib_kt.year
+                bln_b = now_wib_kt.month - offset_bln
+                while bln_b <= 0:
+                    bln_b += 12
+                    thn_b -= 1
+                ym_str = f"{thn_b:04d}-{bln_b:02d}"
+                label_bln = f"{BULAN_ID.get(bln_b, str(bln_b))} {thn_b}"
+                opsi_ym_kt.append((ym_str, label_bln))
+
+            periode_pilih_kt = st.selectbox(
+                "Periode Bulan Presensi",
+                options=[x[0] for x in opsi_ym_kt],
+                format_func=lambda ym: dict(opsi_ym_kt).get(ym, ym),
+                index=0,
+                key="kt_pilih_periode"
+            )
+
+        profil_kt = ambil_profil_tutor(keu_tutor_db, tutor_pilih_kt)
+        hadir_kt, terhitung_kt = hitung_kehadiran_tutor_bulan(
+            df_rekap, tutor_pilih_kt, periode_pilih_kt
+        )
+        periode_label_kt = dict(opsi_ym_kt).get(periode_pilih_kt, periode_pilih_kt)
+
+        opsi_masa_kerja = [
+            "Training (<= 6 bulan)",
+            "Lebih dari 6 bulan (> 6 bulan)",
+        ]
+        idx_masa_kerja = 1 if (
+            "lebih" in str(profil_kt.get("masa_kerja_kategori", "")).lower()
+            or "> 6" in str(profil_kt.get("masa_kerja_kategori", "")).lower()
+        ) else 0
+
+        with st.form("form_keuangan_performa_tutor", clear_on_submit=False):
+            st.subheader("Pengaturan Gaji Pokok & Masa Kerja")
+            fk1, fk2, fk3 = st.columns(3)
+            with fk1:
+                masa_kerja_baru = st.selectbox(
+                    "Status Masa Kerja",
+                    options=opsi_masa_kerja,
+                    index=idx_masa_kerja
+                )
+            with fk2:
+                pendapatan_baru = st.number_input(
+                    "Total Pendapatan Acuan (Rp)",
+                    min_value=0,
+                    max_value=1000000000,
+                    value=int(profil_kt.get("total_pendapatan_acuan", 3000000) or 0),
+                    step=100000
+                )
+            with fk3:
+                st.text_input(
+                    "Presensi Terbaca (Target 12x/bulan)",
+                    value=f"{hadir_kt}x hadir (Terhitung {terhitung_kt}/12)",
+                    disabled=True
+                )
+
+            st.subheader("Aturan Bonus (Rp)")
+            fb1, fb2, fb3 = st.columns(3)
+            with fb1:
+                bonus_ide_baru = st.number_input(
+                    "1. Bonus Ide Pembelajaran (Rp)",
+                    min_value=0,
+                    max_value=100000000,
+                    value=int(profil_kt.get("bonus_ide_pembelajaran", 0) or 0),
+                    step=25000
+                )
+            with fb2:
+                bonus_karakter_baru = st.number_input(
+                    "2. Bonus Pemahaman Karakter Anak & Orang Tua (Rp)",
+                    min_value=0,
+                    max_value=100000000,
+                    value=int(profil_kt.get("bonus_karakter_anak_ortu", 0) or 0),
+                    step=25000
+                )
+            with fb3:
+                bonus_thr_baru = st.number_input(
+                    "3. Bonus THR (Hari Raya) (Rp)",
+                    min_value=0,
+                    max_value=100000000,
+                    value=int(profil_kt.get("bonus_thr", 0) or 0),
+                    step=50000
+                )
+
+            st.subheader("Penilaian Performa Tutor")
+            fp1, fp2, fp3 = st.columns(3)
+            with fp1:
+                skor_ide_baru = st.selectbox(
+                    "Skor Ide Pembelajaran",
+                    options=[1, 2, 3, 4],
+                    index=max(0, min(3, int(profil_kt.get("skor_ide_pembelajaran", 4)) - 1)),
+                    format_func=lambda v: SKALA_NILAI_NUMERIK[v]
+                )
+            with fp2:
+                skor_karakter_baru = st.selectbox(
+                    "Skor Pemahaman Karakter Anak & Ortu",
+                    options=[1, 2, 3, 4],
+                    index=max(0, min(3, int(profil_kt.get("skor_karakter_anak_ortu", 4)) - 1)),
+                    format_func=lambda v: SKALA_NILAI_NUMERIK[v]
+                )
+            with fp3:
+                skor_disiplin_baru = st.selectbox(
+                    "Skor Kedisiplinan & Presensi",
+                    options=[1, 2, 3, 4],
+                    index=max(0, min(3, int(profil_kt.get("skor_kedisiplinan", 4)) - 1)),
+                    format_func=lambda v: SKALA_NILAI_NUMERIK[v]
+                )
+
+            catatan_performa_baru = st.text_area(
+                "Catatan Performa Tutor",
+                value=str(profil_kt.get("catatan_performa", "") or ""),
+                height=90,
+                placeholder="Tuliskan evaluasi ide mengajar, pendekatan ke anak/orang tua, dan catatan performa tutor..."
+            )
+
+            simpan_kt_submit = st.form_submit_button(
+                "Simpan Keuangan & Performa Tutor",
+                type="primary",
+                width="stretch"
+            )
+
+        if simpan_kt_submit:
+            keu_tutor_db[tutor_pilih_kt] = {
+                "nama_tutor": tutor_pilih_kt,
+                "masa_kerja_kategori": masa_kerja_baru,
+                "total_pendapatan_acuan": int(pendapatan_baru),
+                "bonus_ide_pembelajaran": int(bonus_ide_baru),
+                "bonus_karakter_anak_ortu": int(bonus_karakter_baru),
+                "bonus_thr": int(bonus_thr_baru),
+                "skor_ide_pembelajaran": int(skor_ide_baru),
+                "skor_karakter_anak_ortu": int(skor_karakter_baru),
+                "skor_kedisiplinan": int(skor_disiplin_baru),
+                "catatan_performa": catatan_performa_baru.strip(),
+                "diperbarui_oleh": role_aktif,
+                "waktu_update_wib": now_wib_kt.strftime("%Y-%m-%d %H:%M:%S"),
+            }
+            simpan_keuangan_tutor(keu_tutor_db)
+            st.success(f"Data keuangan dan performa untuk Tutor **{tutor_pilih_kt}** berhasil disimpan.")
+            st.rerun()
+
+        st.divider()
+        st.subheader("Rekap Keuangan & Performa Seluruh Tutor")
+
+        rows_rekap_kt = []
+        for nm_t in kandidat_tutor_kt:
+            pr_t = ambil_profil_tutor(keu_tutor_db, nm_t)
+            hd_t, th_t = hitung_kehadiran_tutor_bulan(df_rekap, nm_t, periode_pilih_kt)
+            rn_t = hitung_rincian_gaji_tutor(pr_t, hd_t, th_t)
+            rata_skor = (
+                int(pr_t.get("skor_ide_pembelajaran", 4))
+                + int(pr_t.get("skor_karakter_anak_ortu", 4))
+                + int(pr_t.get("skor_kedisiplinan", 4))
+            ) / 3.0
+            rows_rekap_kt.append({
+                "Nama Tutor": nm_t,
+                "Masa Kerja": rn_t["label_masa_kerja"],
+                "Presensi": f"{hd_t}x ({th_t}/12)",
+                "Gaji Pokok": format_rupiah(rn_t["gaji_pokok"]),
+                "Total Bonus": format_rupiah(rn_t["total_bonus"]),
+                "Total Gaji": format_rupiah(rn_t["total_gaji_diterima"]),
+                "Rata Performa": f"{rata_skor:.1f} / 4.0",
+            })
+
+        st.dataframe(pd.DataFrame(rows_rekap_kt), width="stretch", hide_index=True)
+
+        for idx_t, nm_t in enumerate(kandidat_tutor_kt):
+            pr_t = ambil_profil_tutor(keu_tutor_db, nm_t)
+            hd_t, th_t = hitung_kehadiran_tutor_bulan(df_rekap, nm_t, periode_pilih_kt)
+            rn_t = hitung_rincian_gaji_tutor(pr_t, hd_t, th_t)
+            with st.expander(f"Detail Performa & Slip Gaji — {nm_t} ({periode_label_kt})", expanded=(nm_t == tutor_pilih_kt)):
+                st.write(
+                    f"**Masa Kerja:** {rn_t['label_masa_kerja']} • "
+                    f"**Presensi:** {hd_t}x hadir (Terhitung {th_t}/12 pertemuan) • "
+                    f"**Total Gaji:** **{format_rupiah(rn_t['total_gaji_diterima'])}**"
+                )
+                st.write(
+                    f"• Bonus Ide Pembelajaran: **{format_rupiah(rn_t['bonus_ide'])}** "
+                    f"(Skor: {SKALA_NILAI_NUMERIK.get(int(pr_t.get('skor_ide_pembelajaran', 4)), '-')})\n"
+                    f"• Bonus Pemahaman Karakter Anak & Orang Tua: **{format_rupiah(rn_t['bonus_karakter'])}** "
+                    f"(Skor: {SKALA_NILAI_NUMERIK.get(int(pr_t.get('skor_karakter_anak_ortu', 4)), '-')})\n"
+                    f"• Bonus THR (Hari Raya): **{format_rupiah(rn_t['bonus_thr'])}** • "
+                    f"Skor Kedisiplinan: **{SKALA_NILAI_NUMERIK.get(int(pr_t.get('skor_kedisiplinan', 4)), '-')}**"
+                )
+                st.write(f"**Catatan Performa:** {pr_t.get('catatan_performa') or '-'}")
+
+                pdf_slip_admin = buat_pdf_slip_gaji_tutor(
+                    nama_tutor=nm_t,
+                    periode_label=periode_label_kt,
+                    tanggal_cetak_str=now_wib_kt.strftime("%Y-%m-%d"),
+                    rincian=rn_t,
+                    profil=pr_t
+                )
+                nama_file_sl_adm = "".join(
+                    c if c.isalnum() or c in (" ", "_", "-") else "_"
+                    for c in nm_t
+                ).strip().replace(" ", "_")
+                st.download_button(
+                    label="Download Slip Gaji (.pdf)",
+                    data=pdf_slip_admin,
+                    file_name=f"Slip_Gaji_Tutor_{nama_file_sl_adm}_{periode_pilih_kt}.pdf",
+                    mime="application/pdf",
+                    type="primary",
+                    key=f"dl_slip_admin_{idx_t}_{periode_pilih_kt}"
+                )
 
 elif menu_aktif == "Daftar Diri":
     st.title("Daftar Diri — Scan Wajah Database")
