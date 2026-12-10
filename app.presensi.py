@@ -27,8 +27,11 @@ FACE_CASCADE = cv2.CascadeClassifier(
 )
 
 
-def deteksi_dan_crop_wajah(img_bgr: np.ndarray, ukuran=(128, 128)):
-    """Mendeteksi wajah & mengembalikan crop wajah ternormalisasi + preview berbingkai."""
+def evaluasi_scan_wajah(img_bgr: np.ndarray, ukuran=(128, 128)):
+    """
+    Mendeteksi wajah, memotong wajah ternormalisasi, membuat preview berbingkai,
+    dan menghitung persentase kualitas scan wajah (0 - 100%).
+    """
     h_orig, w_orig = img_bgr.shape[:2]
     if w_orig > 540:
         skala = 540 / w_orig
@@ -46,8 +49,12 @@ def deteksi_dan_crop_wajah(img_bgr: np.ndarray, ukuran=(128, 128)):
     )
 
     preview_bgr = img_bgr.copy()
+    h_img, w_img = gray.shape[:2]
+    luas_frame = float(max(1, h_img * w_img))
+
     if len(faces) > 0:
         x, y, w, h = max(faces, key=lambda r: r[2] * r[3])
+        terdeteksi = True
         cv2.rectangle(preview_bgr, (x, y), (x + w, y + h), (0, 220, 90), 2)
 
         pad_x = int(w * 0.14)
@@ -58,14 +65,50 @@ def deteksi_dan_crop_wajah(img_bgr: np.ndarray, ukuran=(128, 128)):
         y2 = min(gray_norm.shape[0], y + h - pad_y)
         if x2 > x1 and y2 > y1:
             crop = cv2.resize(gray_norm[y1:y2, x1:x2], ukuran)
-            return crop, True, cv2.cvtColor(preview_bgr, cv2.COLOR_BGR2RGB)
+            area_wajah_raw = gray[y1:y2, x1:x2]
+        else:
+            crop = cv2.resize(gray_norm[y:y + h, x:x + w], ukuran)
+            area_wajah_raw = gray[y:y + h, x:x + w]
 
-    h, w = gray_norm.shape[:2]
-    ch, cw = int(h * 0.55), int(w * 0.55)
-    y0, x0 = max(0, (h - ch) // 2), max(0, (w - cw) // 2)
-    cv2.rectangle(preview_bgr, (x0, y0), (x0 + cw, y0 + ch), (255, 180, 0), 2)
-    crop = cv2.resize(gray_norm[y0:y0 + ch, x0:x0 + cw], ukuran)
-    return crop, False, cv2.cvtColor(preview_bgr, cv2.COLOR_BGR2RGB)
+        rasio_area = (w * h) / luas_frame
+        # Skor ukuran wajah ideal sekitar 6% - 45% area frame
+        if rasio_area < 0.03:
+            skor_ukuran = max(25.0, (rasio_area / 0.03) * 70.0)
+        elif rasio_area > 0.65:
+            skor_ukuran = max(45.0, 100.0 - ((rasio_area - 0.65) * 80.0))
+        else:
+            skor_ukuran = 100.0
+    else:
+        terdeteksi = False
+        ch, cw = int(h_img * 0.55), int(w_img * 0.55)
+        y0, x0 = max(0, (h_img - ch) // 2), max(0, (w_img - cw) // 2)
+        cv2.rectangle(preview_bgr, (x0, y0), (x0 + cw, y0 + ch), (255, 180, 0), 2)
+        crop = cv2.resize(gray_norm[y0:y0 + ch, x0:x0 + cw], ukuran)
+        area_wajah_raw = gray[y0:y0 + ch, x0:x0 + cw]
+        skor_ukuran = 20.0
+
+    # Ketajaman (Laplacian variance) pada area wajah
+    lap_var = float(cv2.Laplacian(area_wajah_raw, cv2.CV_64F).var())
+    skor_tajam = max(0.0, min(100.0, (lap_var / 180.0) * 100.0))
+
+    # Kecerahan & kontras area wajah
+    mean_cahaya = float(np.mean(area_wajah_raw))
+    std_kontras = float(np.std(area_wajah_raw))
+    jarak_cahaya = abs(mean_cahaya - 128.0)
+    skor_cahaya = max(0.0, min(100.0, 100.0 - (jarak_cahaya / 110.0) * 85.0))
+    skor_kontras = max(0.0, min(100.0, (std_kontras / 45.0) * 100.0))
+
+    skor_deteksi = 100.0 if terdeteksi else 15.0
+    persen_scan = round(
+        (0.35 * skor_deteksi)
+        + (0.25 * skor_tajam)
+        + (0.20 * skor_ukuran)
+        + (0.20 * ((skor_cahaya + skor_kontras) / 2.0)),
+        1
+    )
+    persen_scan = max(0.0, min(100.0, persen_scan))
+
+    return crop, terdeteksi, cv2.cvtColor(preview_bgr, cv2.COLOR_BGR2RGB), persen_scan
 
 
 def ekstrak_nama_dari_item(item_name: str) -> str:
@@ -125,7 +168,7 @@ def bangun_model_wajah(folder_db: str, _versi_db: int):
             if laluan_utama is None:
                 laluan_utama = p
 
-            wajah, _, _ = deteksi_dan_crop_wajah(img_bgr)
+            wajah, _, _, _ = evaluasi_scan_wajah(img_bgr)
             samples.append(wajah)
             labels.append(label_idx)
             samples.append(cv2.flip(wajah, 1))
@@ -153,7 +196,7 @@ def bangun_model_wajah(folder_db: str, _versi_db: int):
 
 
 def cocokkan_wajah(img_bgr: np.ndarray, recognizer, id_to_nama: dict, nama_to_path: dict, ref_vecs_per_nama: dict):
-    wajah_cam, terdeteksi, img_kotak_rgb = deteksi_dan_crop_wajah(img_bgr)
+    wajah_cam, terdeteksi, img_kotak_rgb, _ = evaluasi_scan_wajah(img_bgr)
     label_id, lbph_dist = recognizer.predict(wajah_cam)
     nama_cocok = id_to_nama[label_id]
 
@@ -262,7 +305,7 @@ else:
 
 if menu_aktif == "Daftar Diri":
     st.title("Daftar Diri — Scan Wajah Database")
-    st.caption("Pakai satu kamera: tengok sedikit kiri/kanan lalu ambil foto & simpan satu per satu dengan nama yang sama agar variasi sudut tersimpan.")
+    st.caption("Sistem men-scan wajah dan menampilkan persentase kualitas scan sebelum disimpan ke database.")
 
     col_d1, col_d2 = st.columns([1.1, 1], gap="large")
     with col_d1:
@@ -274,13 +317,20 @@ if menu_aktif == "Daftar Diri":
             raw_daftar = foto_daftar.getvalue()
             pil_daftar = Image.open(io.BytesIO(raw_daftar)).convert("RGB")
             bgr_daftar = cv2.cvtColor(np.array(pil_daftar), cv2.COLOR_RGB2BGR)
-            _, terdeteksi_wajah, preview_daftar_rgb = deteksi_dan_crop_wajah(bgr_daftar)
+            _, terdeteksi_wajah, preview_daftar_rgb, persen_scan = evaluasi_scan_wajah(bgr_daftar)
 
-            st.image(preview_daftar_rgb, caption="Hasil Scan Wajah", width=320)
-            if terdeteksi_wajah:
-                st.success("Wajah terdeteksi.")
+            st.subheader("Hasil Scan Wajah")
+            st.metric("Persentase Scan Wajah", f"{persen_scan}%")
+            st.progress(min(1.0, max(0.0, persen_scan / 100.0)))
+
+            st.image(preview_daftar_rgb, caption=f"Scan Wajah ({persen_scan}%)", width=320)
+
+            if terdeteksi_wajah and persen_scan >= 60.0:
+                st.success(f"Scan wajah bagus ({persen_scan}%) — siap disimpan ke database.")
+            elif terdeteksi_wajah:
+                st.info(f"Wajah terdeteksi ({persen_scan}%) — bisa disimpan atau scan ulang agar lebih jelas.")
             else:
-                st.warning("Wajah belum terdeteksi optimal—arahkan wajah ke kamera dengan cahaya cukup.")
+                st.warning(f"Wajah kurang terdeteksi ({persen_scan}%) — hadapkan wajah ke kamera dengan cahaya cukup.")
 
             if st.button("Simpan ke Database", type="primary"):
                 nama_bersih = " ".join(nama_daftar.strip().split())
@@ -308,7 +358,7 @@ if menu_aktif == "Daftar Diri":
                     ])
                     st.session_state.versi_db += 1
                     st.cache_resource.clear()
-                    st.success(f"Foto scan untuk **{nama_aman}** tersimpan (total {jumlah_foto} foto sudut).")
+                    st.success(f"Scan wajah **{nama_aman}** ({persen_scan}%) tersimpan ke database (total {jumlah_foto} foto).")
                     st.rerun()
 
     st.divider()
