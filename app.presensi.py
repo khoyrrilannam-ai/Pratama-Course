@@ -26,6 +26,130 @@ st.set_page_config(
     layout="wide"
 )
 
+
+def terapkan_tema_holographic():
+    st.markdown(
+        """
+        <style>
+        .stApp {
+            background:
+                radial-gradient(circle at 12% 16%, rgba(147, 197, 253, 0.52) 0%, transparent 42%),
+                radial-gradient(circle at 86% 22%, rgba(244, 182, 224, 0.52) 0%, transparent 44%),
+                radial-gradient(circle at 52% 88%, rgba(196, 181, 253, 0.50) 0%, transparent 48%),
+                linear-gradient(135deg, #E8F1FF 0%, #EFE7FF 52%, #FDE8F5 100%);
+            color: #1E243B;
+        }
+
+        [data-testid="stHeader"] {
+            background: rgba(255, 255, 255, 0.45);
+            backdrop-filter: blur(10px);
+        }
+
+        [data-testid="stSidebar"] {
+            background: linear-gradient(180deg, rgba(241, 246, 255, 0.88) 0%, rgba(245, 237, 255, 0.88) 55%, rgba(254, 238, 248, 0.88) 100%);
+            backdrop-filter: blur(14px);
+            border-right: 1px solid rgba(139, 92, 246, 0.20);
+        }
+
+        [data-testid="stSidebar"] [data-testid="stMarkdownContainer"] p,
+        [data-testid="stSidebar"] label {
+            color: #1E243B;
+        }
+
+        h1 {
+            background: linear-gradient(90deg, #1D4ED8 0%, #6D28D9 55%, #C026D3 100%);
+            -webkit-background-clip: text;
+            -webkit-text-fill-color: transparent;
+            font-weight: 700 !important;
+            letter-spacing: -0.02em;
+        }
+
+        h2, h3 {
+            color: #262B4E !important;
+            font-weight: 650 !important;
+        }
+
+        [data-testid="stVerticalBlockBorderWrapper"] {
+            background: rgba(255, 255, 255, 0.72) !important;
+            backdrop-filter: blur(12px);
+            border: 1px solid rgba(139, 92, 246, 0.20) !important;
+            border-radius: 16px !important;
+            box-shadow: 0 8px 24px rgba(99, 102, 241, 0.08);
+        }
+
+        [data-testid="stMetric"] {
+            background: rgba(255, 255, 255, 0.76);
+            border: 1px solid rgba(129, 140, 248, 0.24);
+            border-radius: 14px;
+            padding: 12px 14px;
+            box-shadow: 0 4px 14px rgba(109, 40, 217, 0.06);
+        }
+
+        [data-testid="stMetricValue"] {
+            color: #3B2885 !important;
+            font-weight: 700 !important;
+        }
+
+        .stButton > button[kind="primary"],
+        .stDownloadButton > button[kind="primary"],
+        .stFormSubmitButton > button[kind="primary"] {
+            background: linear-gradient(120deg, #3B82F6 0%, #7C3AED 58%, #D946EF 100%) !important;
+            color: #FFFFFF !important;
+            border: none !important;
+            border-radius: 12px !important;
+            font-weight: 600 !important;
+            box-shadow: 0 6px 18px rgba(124, 58, 237, 0.24);
+            transition: transform 0.15s ease, box-shadow 0.15s ease;
+        }
+
+        .stButton > button[kind="primary"]:hover,
+        .stDownloadButton > button[kind="primary"]:hover,
+        .stFormSubmitButton > button[kind="primary"]:hover {
+            transform: translateY(-1px);
+            box-shadow: 0 8px 22px rgba(124, 58, 237, 0.34);
+        }
+
+        .stButton > button[kind="secondary"],
+        .stDownloadButton > button[kind="secondary"] {
+            background: rgba(255, 255, 255, 0.82) !important;
+            color: #3730A3 !important;
+            border: 1px solid rgba(124, 58, 237, 0.30) !important;
+            border-radius: 12px !important;
+            font-weight: 600 !important;
+        }
+
+        .stTextInput input,
+        .stTextArea textarea,
+        .stNumberInput input,
+        [data-baseweb="select"] > div {
+            background-color: rgba(255, 255, 255, 0.85) !important;
+            border-radius: 10px !important;
+        }
+
+        [data-testid="stDataFrame"] {
+            background: rgba(255, 255, 255, 0.78);
+            border-radius: 14px;
+            padding: 4px;
+            border: 1px solid rgba(139, 92, 246, 0.18);
+        }
+
+        [data-testid="stExpander"] {
+            background: rgba(255, 255, 255, 0.68);
+            border: 1px solid rgba(139, 92, 246, 0.20);
+            border-radius: 14px;
+        }
+
+        hr {
+            border-color: rgba(124, 58, 237, 0.16) !important;
+        }
+        </style>
+        """,
+        unsafe_allow_html=True,
+    )
+
+
+terapkan_tema_holographic()
+
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 FOTO_DB_DIR = os.path.join(BASE_DIR, "Siswa Les")
 LOG_DIR = os.path.join(BASE_DIR, "log_presensi")
@@ -111,15 +235,15 @@ def cek_area_tutor(lat: float, lon: float, pilihan_area: str = "Presensi Area Pr
 def render_komponen_gps_tutor():
     """Menampilkan widget pembacaan lokasi GPS browser via JavaScript."""
     html_gps = """
-    <div style="font-family: sans-serif; padding: 8px 10px; border: 1px solid #d0d7de; border-radius: 8px; background: #f8fafc;">
+    <div style="font-family: sans-serif; padding: 9px 12px; border: 1px solid rgba(124, 58, 237, 0.25); border-radius: 12px; background: rgba(255, 255, 255, 0.78);">
         <div style="display: flex; align-items: center; gap: 10px; flex-wrap: wrap;">
             <button id="btnAmbilGps" type="button" onclick="ambilLokasiGps()"
-                style="background-color: #1d4ed8; color: white; border: none; padding: 7px 14px; border-radius: 6px; cursor: pointer; font-weight: 600;">
+                style="background: linear-gradient(120deg, #3B82F6 0%, #7C3AED 100%); color: white; border: none; padding: 7px 14px; border-radius: 8px; cursor: pointer; font-weight: 600;">
                 Ambil / Perbarui Lokasi GPS
             </button>
-            <span id="statusGps" style="font-size: 13px; color: #334155;">Klik tombol untuk mendeteksi koordinat perangkat...</span>
+            <span id="statusGps" style="font-size: 13px; color: #262B4E;">Klik tombol untuk mendeteksi koordinat perangkat...</span>
         </div>
-        <div id="detailGps" style="font-size: 12px; color: #0f172a; margin-top: 6px;"></div>
+        <div id="detailGps" style="font-size: 12px; color: #4338CA; margin-top: 6px;"></div>
     </div>
     <script>
     function kirimKeStreamlit(lat, lon, acc, pesan) {
