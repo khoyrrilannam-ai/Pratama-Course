@@ -228,14 +228,14 @@ def simpan_akun_tutor(akun_dict: dict):
     simpan_json_aman(AKUN_TUTOR_PATH, akun_dict)
 
 
-def verifikasi_login_tutor(nama_input: str, password_input: str) -> tuple[bool, str, str]:
+def verifikasi_login_tutor(nama_input: str, password_input: str) -> tuple[bool, str, str, str]:
     """Memverifikasi nama lengkap Tutor dan password buatan Tutor."""
     n_key = normalisasi_nama_kunci(nama_input)
     pw_str = str(password_input or "")
     if not n_key:
-        return False, "", "Masukkan Nama Lengkap Tutor terlebih dahulu."
+        return False, "", "", "Masukkan Nama Lengkap Tutor terlebih dahulu."
     if not pw_str:
-        return False, "", "Masukkan password Tutor terlebih dahulu."
+        return False, "", "", "Masukkan password Tutor terlebih dahulu."
 
     akun_db = muat_akun_tutor()
     for k, rec in akun_db.items():
@@ -246,10 +246,10 @@ def verifikasi_login_tutor(nama_input: str, password_input: str) -> tuple[bool, 
             salt = str(rec.get("salt", ""))
             expected_hash = str(rec.get("password_hash", ""))
             if salt and expected_hash and hash_password_tutor(pw_str, salt) == expected_hash:
-                return True, nama_rec, "Login Tutor berhasil."
-            return False, "", "Password Tutor tidak sesuai."
+                return True, nama_rec, expected_hash, "Login Tutor berhasil."
+            return False, "", "", "Password Tutor tidak sesuai untuk akun tersebut."
 
-    return False, "", "Akun Tutor belum terdaftar. Buat akun Tutor terlebih dahulu pada tab Buat Akun Tutor."
+    return False, "", "", "Akun Tutor belum terdaftar. Buat akun Tutor terlebih dahulu pada tab Buat Akun Tutor."
 
 
 def terapkan_tema_holographic():
@@ -2188,6 +2188,8 @@ if "user_role" not in st.session_state:
     st.session_state.user_role = None
 if "user_display" not in st.session_state:
     st.session_state.user_display = ""
+if "tutor_auth_hash" not in st.session_state:
+    st.session_state.tutor_auth_hash = ""
 if "pendaftaran_sukses" not in st.session_state:
     st.session_state.pendaftaran_sukses = None
 if "buka_popup_daftar" not in st.session_state:
@@ -2248,7 +2250,7 @@ if not st.session_state.logged_in:
                 )
 
                 if role_pilih == "Tutor":
-                    st.caption("Tutor masuk menggunakan **Nama Lengkap Tutor** dan **Password** yang telah dibuat pada tab **Buat Akun Tutor**.")
+                    st.caption("Tutor masuk menggunakan **Nama Lengkap Tutor** dan **Password** miliknya sendiri (menentukan akses Apresiasi pribadi).")
                     nama_tutor_login = st.text_input(
                         "Nama Lengkap Tutor",
                         placeholder="Masukkan nama lengkap Tutor...",
@@ -2261,13 +2263,14 @@ if not st.session_state.logged_in:
                         key="login_tutor_password"
                     )
                     if st.button("Masuk sebagai Tutor", type="primary", width="stretch", key="btn_masuk_tutor"):
-                        ok_tutor, nama_tutor_login_res, pesan_tutor = verifikasi_login_tutor(
+                        ok_tutor, nama_tutor_login_res, hash_tutor_res, pesan_tutor = verifikasi_login_tutor(
                             nama_tutor_login, password_tutor_login
                         )
                         if ok_tutor:
                             st.session_state.logged_in = True
                             st.session_state.user_role = "Tutor"
                             st.session_state.user_display = nama_tutor_login_res
+                            st.session_state.tutor_auth_hash = hash_tutor_res
                             st.rerun()
                         else:
                             st.error(pesan_tutor)
@@ -2284,6 +2287,7 @@ if not st.session_state.logged_in:
                             st.session_state.logged_in = True
                             st.session_state.user_role = role_pilih
                             st.session_state.user_display = role_pilih
+                            st.session_state.tutor_auth_hash = ""
                             st.rerun()
                         else:
                             st.error("Password salah untuk peran yang dipilih.")
@@ -2533,6 +2537,28 @@ if not st.session_state.logged_in:
 
 role_aktif = st.session_state.user_role
 user_display = st.session_state.user_display or role_aktif
+tutor_auth_hash = st.session_state.tutor_auth_hash
+
+# Validasi sesi Tutor tetap terikat pada akun dan password miliknya
+if role_aktif == "Tutor":
+    akun_tutor_cek = muat_akun_tutor()
+    sesi_tutor_valid = False
+    for k_c, rec_c in akun_tutor_cek.items():
+        if not isinstance(rec_c, dict):
+            continue
+        nama_c = str(rec_c.get("nama_lengkap") or k_c).strip()
+        if normalisasi_nama_kunci(nama_c) == normalisasi_nama_kunci(user_display):
+            if tutor_auth_hash and str(rec_c.get("password_hash", "")) == tutor_auth_hash:
+                sesi_tutor_valid = True
+                user_display = nama_c
+            break
+    if not sesi_tutor_valid:
+        st.session_state.logged_in = False
+        st.session_state.user_role = None
+        st.session_state.user_display = ""
+        st.session_state.tutor_auth_hash = ""
+        st.rerun()
+
 if role_aktif == "Siswa":
     menu_tersedia = ["Presensi", "Keuangan", "Laporan Pembelajaran"]
 elif role_aktif == "Tutor":
@@ -2550,6 +2576,7 @@ if st.sidebar.button("Logout", type="secondary", width="stretch"):
     st.session_state.logged_in = False
     st.session_state.user_role = None
     st.session_state.user_display = ""
+    st.session_state.tutor_auth_hash = ""
     st.session_state.last_result = None
     st.session_state.last_hash = None
     st.rerun()
@@ -2654,52 +2681,41 @@ elif menu_aktif == "Apresiasi":
         st.stop()
 
     now_wib_apr = waktu_wib_sekarang()
-    db_dd_apr = muat_db_daftar_diri()
     keu_tutor_db = muat_keuangan_tutor()
 
-    kandidat_tutor_apr = []
-    if user_display and user_display != "Tutor":
-        kandidat_tutor_apr.append(user_display)
-    for n in sorted(list(db_dd_apr.keys())):
-        if db_dd_apr[n].get("jenis_kelas", "Reguler") == "Tutor" and n not in kandidat_tutor_apr:
-            kandidat_tutor_apr.append(n)
-    for v_t in keu_tutor_db.values():
-        if isinstance(v_t, dict):
-            nm_t = str(v_t.get("nama_tutor", "")).strip()
-            if nm_t and nm_t not in kandidat_tutor_apr:
-                kandidat_tutor_apr.append(nm_t)
+    # Terkunci ketat pada akun Tutor yang sedang login berdasarkan password-nya
+    tutor_pilih_apr = str(user_display or "").strip()
 
     st.title("Apresiasi — Gaji, Bonus & Slip Gaji Tutor")
     st.caption(
+        f"Akun terverifikasi password untuk **{tutor_pilih_apr}** — Anda hanya dapat melihat dan mengunduh data Apresiasi milik Anda sendiri. "
         "Perhitungan gaji 1 bulan berdasarkan presensi (target **12x pertemuan/bulan**): "
         "**Training 6 bulan = 15%** total pendapatan, **> 6 bulan = 20%** total pendapatan."
     )
 
-    if not kandidat_tutor_apr:
-        st.warning(
-            "Belum ada data Tutor di database **Daftar Diri** maupun pengaturan **Keuangan Tutor** Administrator."
-        )
+    if not tutor_pilih_apr:
+        st.error("Identitas akun Tutor tidak ditemukan. Silakan login ulang.")
     else:
+        opsi_ym_apr = []
+        for offset_bln in range(0, 6):
+            thn_b = now_wib_apr.year
+            bln_b = now_wib_apr.month - offset_bln
+            while bln_b <= 0:
+                bln_b += 12
+                thn_b -= 1
+            ym_str = f"{thn_b:04d}-{bln_b:02d}"
+            label_bln = f"{BULAN_ID.get(bln_b, str(bln_b))} {thn_b}"
+            opsi_ym_apr.append((ym_str, label_bln))
+
         col_ap1, col_ap2 = st.columns(2)
         with col_ap1:
-            tutor_pilih_apr = st.selectbox(
-                "Nama Tutor",
-                options=kandidat_tutor_apr,
-                index=0,
-                key="apr_pilih_tutor"
+            st.text_input(
+                "Nama Tutor (Terkunci Sesuai Password Login)",
+                value=tutor_pilih_apr,
+                disabled=True,
+                key="apr_nama_terkunci"
             )
         with col_ap2:
-            opsi_ym_apr = []
-            for offset_bln in range(0, 6):
-                thn_b = now_wib_apr.year
-                bln_b = now_wib_apr.month - offset_bln
-                while bln_b <= 0:
-                    bln_b += 12
-                    thn_b -= 1
-                ym_str = f"{thn_b:04d}-{bln_b:02d}"
-                label_bln = f"{BULAN_ID.get(bln_b, str(bln_b))} {thn_b}"
-                opsi_ym_apr.append((ym_str, label_bln))
-
             periode_pilih_apr = st.selectbox(
                 "Periode Bulan Presensi & Gaji",
                 options=[x[0] for x in opsi_ym_apr],
