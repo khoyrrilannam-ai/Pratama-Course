@@ -3,6 +3,7 @@ import json
 import os
 import re
 import shutil
+import tempfile
 from datetime import datetime, timedelta, timezone
 from urllib.parse import quote
 from zoneinfo import ZoneInfo
@@ -36,7 +37,25 @@ KONTAK_ORTU_PATH = os.path.join(LOG_DIR, "kontak_ortu.json")
 KEUANGAN_CFG_PATH = os.path.join(LOG_DIR, "keuangan_config.json")
 BUKTI_BAYAR_DIR = os.path.join(LOG_DIR, "bukti_pembayaran")
 KEUANGAN_CSV_PATH = os.path.join(LOG_DIR, "rekap_keuangan.csv")
-LOGO_PATH = os.path.join(BASE_DIR, "Logo Les.jpg")
+
+
+def cari_file_aset(nama_tanpa_ext: str, ekstensi_prioritas: tuple) -> str:
+    for ext in ekstensi_prioritas:
+        kandidat = os.path.join(BASE_DIR, f"{nama_tanpa_ext}{ext}")
+        if os.path.exists(kandidat) and os.path.isfile(kandidat):
+            return kandidat
+    target_lower = nama_tanpa_ext.strip().lower()
+    for fname in os.listdir(BASE_DIR):
+        base, ext = os.path.splitext(fname)
+        if base.strip().lower() == target_lower and ext.lower() in ekstensi_prioritas:
+            penuh = os.path.join(BASE_DIR, fname)
+            if os.path.isfile(penuh):
+                return penuh
+    return os.path.join(BASE_DIR, f"{nama_tanpa_ext}{ekstensi_prioritas[0]}")
+
+
+LOGO_PATH = cari_file_aset("Logo Les", (".jpg", ".jpeg", ".png", ".webp"))
+TTD_PATH = cari_file_aset("Tanda Tangan", (".png", ".jpg", ".jpeg", ".webp"))
 
 os.makedirs(FOTO_DB_DIR, exist_ok=True)
 os.makedirs(LOG_DIR, exist_ok=True)
@@ -96,6 +115,21 @@ PREDIKAT_BULAN_OPSI = [
     "SANGAT BAIK",
 ]
 
+BULAN_ID = {
+    1: "Januari",
+    2: "Februari",
+    3: "Maret",
+    4: "April",
+    5: "Mei",
+    6: "Juni",
+    7: "Juli",
+    8: "Agustus",
+    9: "September",
+    10: "Oktober",
+    11: "November",
+    12: "Desember",
+}
+
 JENIS_KELAS_OPSI = ["Reguler", "Private", "Door to door", "Tutor"]
 JENIS_KELAS_TAGIHAN = ["Reguler", "Private", "Door to door"]
 KOLOM_REKAP = ["Tanggal", "Jam Presensi", "Nama", "Jenis Kelas", "Status Kehadiran", "Kemiripan (%)", "Bukti Foto"]
@@ -125,6 +159,22 @@ def waktu_wib_sekarang() -> datetime:
         return datetime.now(ZoneInfo("Asia/Jakarta"))
     except ZoneInfoNotFoundError:
         return datetime.now(timezone(timedelta(hours=7)))
+
+
+def format_tanggal_indonesia(tgl_str: str) -> str:
+    """Mengubah string tanggal DD/MM/YYYY atau YYYY-MM-DD menjadi '11 Desember 2026'."""
+    s = str(tgl_str or "").strip()
+    dt_obj = None
+    for fmt in ("%d/%m/%Y", "%Y-%m-%d", "%d-%m-%Y"):
+        try:
+            dt_obj = datetime.strptime(s, fmt)
+            break
+        except ValueError:
+            continue
+    if dt_obj is None:
+        dt_obj = waktu_wib_sekarang()
+    nama_bulan = BULAN_ID.get(dt_obj.month, dt_obj.strftime("%B"))
+    return f"{dt_obj.day} {nama_bulan} {dt_obj.year}"
 
 
 def normalisasi_nama_kunci(nama: str) -> str:
@@ -203,7 +253,8 @@ def hitung_kehadiran_bulan_ini(df_rekap_data: pd.DataFrame, nama_siswa: str, tgl
 
     kunci_target = normalisasi_nama_kunci(nama_siswa)
     prefix_bulan = tgl_obj.strftime("%Y-%m")
-    label_bulan = tgl_obj.strftime("%B %Y")
+    nama_bln = BULAN_ID.get(tgl_obj.month, tgl_obj.strftime("%B"))
+    label_bulan = f"{nama_bln} {tgl_obj.year}"
 
     df_sub = df_rekap_data[
         (df_rekap_data["Nama"].apply(normalisasi_nama_kunci) == kunci_target)
@@ -284,7 +335,7 @@ def susun_pesan_wa(jenis_pesan: str, nama_anak: str, jenis_kelas: str, nominal_t
     bank = cfg.get("bank", "BRI")
     no_rek = cfg.get("no_rekening", "5596 0101 3629 502")
     an = cfg.get("atas_nama", "Amalia Rahmawati")
-    periode = tgl_wib.strftime("%B %Y")
+    periode = f"{BULAN_ID.get(tgl_wib.month, tgl_wib.strftime('%B'))} {tgl_wib.year}"
 
     if jenis_pesan == "tanggal_29":
         return (
@@ -780,32 +831,100 @@ def teks_aman_pdf(teks: str) -> str:
     return s.encode("latin-1", errors="replace").decode("latin-1")
 
 
+def siapkan_gambar_ttd_bersih(path_ttd: str, tmp_dir: str):
+    """Memotong margin kosong putih berlebih pada gambar tanda tangan agar proporsional di PDF."""
+    if not path_ttd or not os.path.exists(path_ttd):
+        return None
+    try:
+        pil_img = Image.open(path_ttd).convert("RGBA")
+        arr = np.array(pil_img)
+        rgb = arr[:, :, :3]
+        if arr.shape[2] == 4:
+            alpha = arr[:, :, 3]
+            non_kosong = (alpha > 20) & (~((rgb[:, :, 0] > 242) & (rgb[:, :, 1] > 242) & (rgb[:, :, 2] > 242)))
+        else:
+            non_kosong = ~((rgb[:, :, 0] > 242) & (rgb[:, :, 1] > 242) & (rgb[:, :, 2] > 242))
+
+        coords = np.argwhere(non_kosong)
+        if coords.size > 0:
+            y0, x0 = coords.min(axis=0)
+            y1, x1 = coords.max(axis=0) + 1
+            pad = 8
+            y0 = max(0, int(y0) - pad)
+            x0 = max(0, int(x0) - pad)
+            y1 = min(pil_img.height, int(y1) + pad)
+            x1 = min(pil_img.width, int(x1) + pad)
+            pil_img = pil_img.crop((x0, y0, x1, y1))
+
+        # Tempelkan di atas kanvas putih solid agar tidak ada masalah transparansi di FPDF
+        kanvas = Image.new("RGB", pil_img.size, (255, 255, 255))
+        if pil_img.mode == "RGBA":
+            kanvas.paste(pil_img, mask=pil_img.split()[3])
+        else:
+            kanvas.paste(pil_img.convert("RGB"))
+
+        out_path = os.path.join(tmp_dir, "ttd_raport_bersih.jpg")
+        kanvas.save(out_path, format="JPEG", quality=92)
+        return out_path
+    except Exception:
+        return path_ttd
+
+
 class ERaportPDF(FPDF):
+    def __init__(self, logo_path: str = "", *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.logo_path = logo_path
+
     def header(self):
         w_eff = self.w - self.l_margin - self.r_margin
-        self.set_xy(self.l_margin, 10)
-        self.set_fill_color(24, 58, 118)
-        self.set_text_color(255, 255, 255)
-        self.set_font("Helvetica", "B", 14)
-        self.cell(w_eff, 10, teks_aman_pdf("PRATAMA COURSE - E-RAPORT BULANAN"), border=0, align="C", fill=True)
-        self.ln(10)
+        top_y = 10.0
+        box_h = 20.0
 
-        self.set_x(self.l_margin)
-        self.set_fill_color(235, 242, 252)
-        self.set_text_color(24, 58, 118)
-        self.set_font("Helvetica", "B", 9)
-        self.cell(w_eff, 6, teks_aman_pdf("LAPORAN PENILAIAN & PERKEMBANGAN BULANAN SISWA"), border=0, align="C", fill=True)
+        self.set_xy(self.l_margin, top_y)
+        self.set_fill_color(20, 52, 108)
+        self.set_draw_color(20, 52, 108)
+        self.rect(self.l_margin, top_y, w_eff, box_h, style="F")
+
+        # Garis aksen emas di bawah header
+        self.set_fill_color(218, 165, 32)
+        self.rect(self.l_margin, top_y + box_h, w_eff, 1.5, style="F")
+
+        x_teks = self.l_margin + 4.0
+        w_teks = w_eff - 8.0
+
+        if self.logo_path and os.path.exists(self.logo_path):
+            try:
+                logo_size = 15.0
+                logo_y = top_y + (box_h - logo_size) / 2.0
+                self.set_fill_color(255, 255, 255)
+                self.rect(self.l_margin + 2.5, logo_y - 0.5, logo_size + 1.0, logo_size + 1.0, style="F")
+                self.image(self.logo_path, x=self.l_margin + 3.0, y=logo_y, w=logo_size, h=logo_size)
+                x_teks = self.l_margin + logo_size + 7.0
+                w_teks = w_eff - (logo_size + 9.0)
+            except Exception:
+                pass
+
+        self.set_xy(x_teks, top_y + 3.0)
+        self.set_text_color(255, 255, 255)
+        self.set_font("Helvetica", "B", 13.5)
+        self.cell(w_teks, 6.5, teks_aman_pdf("PRATAMA COURSE - E-RAPORT BULANAN"), border=0, align="L")
+
+        self.set_xy(x_teks, top_y + 10.5)
+        self.set_text_color(226, 236, 252)
+        self.set_font("Helvetica", "", 8.8)
+        self.cell(w_teks, 5.5, teks_aman_pdf("Laporan Penilaian & Perkembangan Belajar Siswa"), border=0, align="L")
+
         self.set_text_color(30, 30, 30)
-        self.ln(9)
+        self.set_y(top_y + box_h + 5.5)
 
     def footer(self):
         self.set_y(-12)
         self.set_font("Helvetica", "I", 8)
-        self.set_text_color(110, 110, 110)
+        self.set_text_color(115, 125, 140)
         self.cell(
             0,
             6,
-            teks_aman_pdf(f"Pratama Course | Halaman {self.page_no()}"),
+            teks_aman_pdf(f"Pratama Course - Terbanggi Besar | Halaman {self.page_no()}"),
             align="C"
         )
 
@@ -969,134 +1088,179 @@ def buat_excel_keuangan(df_keu: pd.DataFrame) -> bytes:
 
 
 def buat_pdf_e_raport(raport: dict) -> bytes:
-    """Membuat PDF E-Raport Pratama Course dengan tata letak rapi & aman dari error lebar."""
-    pdf = ERaportPDF(orientation="P", unit="mm", format="A4")
-    pdf.set_margins(left=14, top=14, right=14)
-    pdf.set_auto_page_break(auto=True, margin=16)
-    pdf.add_page()
+    """Membuat PDF E-Raport Pratama Course dengan logo, desain menarik, dan blok tanda tangan."""
+    with tempfile.TemporaryDirectory() as tmp_dir:
+        ttd_bersih = siapkan_gambar_ttd_bersih(TTD_PATH, tmp_dir)
 
-    w_eff = max(80.0, float(pdf.w - pdf.l_margin - pdf.r_margin))
+        pdf = ERaportPDF(logo_path=LOGO_PATH, orientation="P", unit="mm", format="A4")
+        pdf.set_margins(left=14, top=14, right=14)
+        pdf.set_auto_page_break(auto=True, margin=16)
+        pdf.add_page()
 
-    def banner_bagian(judul_bagian: str):
+        w_eff = max(80.0, float(pdf.w - pdf.l_margin - pdf.r_margin))
+
+        def banner_bagian(judul_bagian: str):
+            pdf.ln(2.5)
+            pdf.set_x(pdf.l_margin)
+            pdf.set_fill_color(28, 66, 128)
+            pdf.set_text_color(255, 255, 255)
+            pdf.set_font("Helvetica", "B", 9.5)
+            pdf.cell(w_eff, 7.2, teks_aman_pdf(f"  {judul_bagian}"), border=0, align="L", fill=True)
+            pdf.set_x(pdf.l_margin)
+            pdf.set_fill_color(218, 165, 32)
+            pdf.cell(w_eff, 0.8, "", border=0, fill=True)
+            pdf.set_text_color(25, 25, 25)
+            pdf.ln(2.5)
+
+        def baris_label_nilai(label: str, nilai: str):
+            pdf.set_x(pdf.l_margin)
+            pdf.set_font("Helvetica", "B", 9.2)
+            pdf.set_text_color(28, 56, 104)
+            pdf.cell(w_eff, 5.2, teks_aman_pdf(label), ln=True)
+
+            pdf.set_x(pdf.l_margin)
+            pdf.set_font("Helvetica", "", 9.2)
+            pdf.set_text_color(30, 30, 30)
+            bersih = teks_aman_pdf(nilai if str(nilai or "").strip() else "-")
+            pdf.multi_cell(w_eff, 5.0, bersih)
+            pdf.ln(1.8)
+
+        # Bagian A - IDENTITAS
+        banner_bagian("Bagian A - IDENTITAS")
+        identitas_rows = [
+            ("Nama Lengkap", raport.get("nama_lengkap", "-")),
+            ("Tanggal", raport.get("tanggal", "-")),
+            ("Program Belajar", raport.get("program_belajar", "-")),
+            ("Nama Tutor yang Mengisi", raport.get("nama_tutor", "-")),
+        ]
+        w_lbl = 54.0
+        w_val = w_eff - w_lbl
+        pdf.set_draw_color(205, 215, 232)
+        for idx_i, (lbl, val) in enumerate(identitas_rows):
+            bg_val = (249, 251, 255) if idx_i % 2 == 0 else (255, 255, 255)
+            pdf.set_x(pdf.l_margin)
+            pdf.set_font("Helvetica", "B", 9)
+            pdf.set_fill_color(236, 242, 251)
+            pdf.set_text_color(25, 45, 80)
+            pdf.cell(w_lbl, 6.8, teks_aman_pdf(f" {lbl}"), border=1, align="L", fill=True)
+
+            pdf.set_font("Helvetica", "", 9)
+            pdf.set_fill_color(*bg_val)
+            pdf.set_text_color(25, 25, 25)
+            pdf.cell(w_val, 6.8, teks_aman_pdf(f" {val}")[:72], border=1, align="L", fill=True)
+            pdf.ln(6.8)
+        pdf.ln(2)
+
+        # Bagian B - LAPORAN UTAMA
+        banner_bagian("Bagian B - LAPORAN UTAMA")
+        baris_label_nilai("Kehadiran Bulan Ini", raport.get("kehadiran_bulan_ini", "-"))
+
+        dikuasai_list = raport.get("materi_dikuasai_list", [])
+        bimbingan_list = raport.get("materi_bimbingan_list", [])
+        teks_dikuasai = "\n".join(f"- {m}" for m in dikuasai_list) if dikuasai_list else (raport.get("materi_dikuasai") or "-")
+        teks_bimbingan = "\n".join(f"- {m}" for m in bimbingan_list) if bimbingan_list else (raport.get("materi_bimbingan") or "-")
+
+        baris_label_nilai("Materi yang sudah dikuasai", teks_dikuasai)
+        baris_label_nilai("Materi yang masih perlu bimbingan", teks_bimbingan)
+        baris_label_nilai("Sikap dan Perilaku", raport.get("sikap_perilaku", "-"))
+
+        # Bagian C - BAKAT/POTENSI & PESAN
+        banner_bagian("Bagian C - BAKAT/POTENSI & PESAN")
+        baris_label_nilai("Pemahaman karakter anak", raport.get("pemahaman_karakter", "-"))
+        baris_label_nilai("Bakat/Potensi yang terlihat", raport.get("bakat_potensi", "-"))
+        baris_label_nilai("Catatan Kendala Anak", raport.get("catatan_kendala", "-"))
+        baris_label_nilai("Saran untuk Orang Tua", raport.get("saran_orang_tua", "-"))
+
+        # Bagian D - PENILAIAN NUMERIK
+        banner_bagian("Bagian D - PENILAIAN NUMERIK")
+        pdf.set_x(pdf.l_margin)
+        pdf.set_font("Helvetica", "I", 8.3)
+        pdf.set_text_color(75, 85, 100)
+        pdf.multi_cell(
+            w_eff,
+            4.8,
+            teks_aman_pdf("Skala: 1 = Belum Faham | 2 = Belum Bisa | 3 = Bisa | 4 = Sangat Bisa")
+        )
+        pdf.ln(1.5)
+
+        w_mapel = w_eff - 58.0
+        w_skor = 58.0
+        pdf.set_draw_color(205, 215, 232)
+        pdf.set_x(pdf.l_margin)
+        pdf.set_fill_color(222, 232, 248)
+        pdf.set_text_color(20, 38, 70)
+        pdf.set_font("Helvetica", "B", 8.8)
+        pdf.cell(w_mapel, 6.8, teks_aman_pdf(" Mata Pelajaran / Aspek"), border=1, align="L", fill=True)
+        pdf.cell(w_skor, 6.8, teks_aman_pdf("Penilaian"), border=1, align="C", fill=True)
+        pdf.ln(6.8)
+
+        numerik = raport.get("penilaian_numerik", {})
+        for idx_m, mapel_label in enumerate([
+            "Matematika",
+            "Bahasa Indonesia",
+            "Bahasa Inggris",
+            "Ilmu Pengetahuan Alam (IPA)",
+        ]):
+            skor_m = int(numerik.get(mapel_label, 3))
+            ket_m = SKALA_NILAI_NUMERIK.get(skor_m, str(skor_m))
+            bg_m = (250, 252, 255) if idx_m % 2 == 0 else (255, 255, 255)
+
+            pdf.set_x(pdf.l_margin)
+            pdf.set_font("Helvetica", "", 8.8)
+            pdf.set_fill_color(*bg_m)
+            pdf.set_text_color(25, 25, 25)
+            pdf.cell(w_mapel, 6.8, teks_aman_pdf(f" {mapel_label}"), border=1, align="L", fill=True)
+
+            pdf.set_font("Helvetica", "B", 8.8)
+            pdf.cell(w_skor, 6.8, teks_aman_pdf(ket_m), border=1, align="C", fill=True)
+            pdf.ln(6.8)
+
         pdf.ln(2)
         pdf.set_x(pdf.l_margin)
-        pdf.set_fill_color(30, 64, 120)
-        pdf.set_text_color(255, 255, 255)
-        pdf.set_font("Helvetica", "B", 10)
-        pdf.cell(w_eff, 7.5, teks_aman_pdf(f"  {judul_bagian}"), border=0, align="L", fill=True)
-        pdf.set_text_color(25, 25, 25)
-        pdf.ln(8.5)
+        pdf.set_fill_color(230, 244, 236)
+        pdf.set_draw_color(120, 175, 140)
+        pdf.set_text_color(20, 74, 42)
+        pdf.set_font("Helvetica", "B", 9.8)
+        predikat_teks = teks_aman_pdf(f" Nilai/Predikat Bulan Ini: {raport.get('predikat_bulan_ini', '-')}")
+        pdf.cell(w_eff, 8.0, predikat_teks, border=1, align="L", fill=True)
+        pdf.ln(11)
 
-    def baris_label_nilai(label: str, nilai: str):
-        pdf.set_x(pdf.l_margin)
-        pdf.set_font("Helvetica", "B", 9.5)
-        pdf.set_text_color(40, 55, 80)
-        pdf.cell(w_eff, 5.5, teks_aman_pdf(label), ln=True)
+        # Blok Tanda Tangan
+        tgl_ttd_indo = format_tanggal_indonesia(raport.get("tanggal", ""))
+        w_ttd_box = 86.0
+        x_ttd = pdf.l_margin + w_eff - w_ttd_box
 
-        pdf.set_x(pdf.l_margin)
-        pdf.set_font("Helvetica", "", 9.5)
-        pdf.set_text_color(25, 25, 25)
-        bersih = teks_aman_pdf(nilai if str(nilai or "").strip() else "-")
-        pdf.multi_cell(w_eff, 5.2, bersih)
-        pdf.ln(1.8)
+        # Pastikan tinggi blok tanda tangan (sekitar 42 mm) muat di halaman
+        if pdf.get_y() + 42.0 > (pdf.h - pdf.b_margin):
+            pdf.add_page()
 
-    # Bagian A - IDENTITAS
-    banner_bagian("Bagian A - IDENTITAS")
-    pdf.set_x(pdf.l_margin)
-    pdf.set_fill_color(248, 250, 253)
-    pdf.set_draw_color(205, 215, 230)
+        y_ttd = pdf.get_y() + 1.0
+        pdf.set_text_color(25, 35, 50)
 
-    identitas_rows = [
-        ("Nama Lengkap", raport.get("nama_lengkap", "-")),
-        ("Tanggal", raport.get("tanggal", "-")),
-        ("Program Belajar", raport.get("program_belajar", "-")),
-        ("Nama Tutor yang Mengisi", raport.get("nama_tutor", "-")),
-    ]
-    w_lbl = 54.0
-    w_val = w_eff - w_lbl
-    for lbl, val in identitas_rows:
-        pdf.set_x(pdf.l_margin)
-        pdf.set_font("Helvetica", "B", 9)
-        pdf.set_fill_color(241, 245, 250)
-        pdf.cell(w_lbl, 7, teks_aman_pdf(f" {lbl}"), border=1, align="L", fill=True)
-        pdf.set_font("Helvetica", "", 9)
-        pdf.set_fill_color(255, 255, 255)
-        pdf.cell(w_val, 7, teks_aman_pdf(f" {val}")[:68], border=1, align="L", fill=True)
-        pdf.ln(7)
-    pdf.ln(2)
+        pdf.set_xy(x_ttd, y_ttd)
+        pdf.set_font("Helvetica", "", 9.2)
+        pdf.cell(w_ttd_box, 5.2, teks_aman_pdf(f"Terbanggi Besar, {tgl_ttd_indo}"), border=0, align="C")
 
-    # Bagian B - LAPORAN UTAMA
-    banner_bagian("Bagian B - LAPORAN UTAMA")
-    baris_label_nilai("Kehadiran Bulan Ini", raport.get("kehadiran_bulan_ini", "-"))
+        pdf.set_xy(x_ttd, y_ttd + 5.2)
+        pdf.set_font("Helvetica", "", 9.0)
+        pdf.cell(w_ttd_box, 5.0, teks_aman_pdf("Tanda tangan"), border=0, align="C")
 
-    dikuasai_list = raport.get("materi_dikuasai_list", [])
-    bimbingan_list = raport.get("materi_bimbingan_list", [])
-    teks_dikuasai = "\n".join(f"- {m}" for m in dikuasai_list) if dikuasai_list else (raport.get("materi_dikuasai") or "-")
-    teks_bimbingan = "\n".join(f"- {m}" for m in bimbingan_list) if bimbingan_list else (raport.get("materi_bimbingan") or "-")
+        y_img_ttd = y_ttd + 10.8
+        if ttd_bersih and os.path.exists(ttd_bersih):
+            try:
+                pdf.image(ttd_bersih, x=x_ttd + 18.0, y=y_img_ttd, w=50.0, h=15.0)
+            except Exception:
+                pass
 
-    baris_label_nilai("Materi yang sudah dikuasai", teks_dikuasai)
-    baris_label_nilai("Materi yang masih perlu bimbingan", teks_bimbingan)
-    baris_label_nilai("Sikap dan Perilaku", raport.get("sikap_perilaku", "-"))
+        y_nama_ttd = y_img_ttd + 16.2
+        pdf.set_xy(x_ttd, y_nama_ttd)
+        pdf.set_font("Helvetica", "BU", 9.5)
+        pdf.cell(w_ttd_box, 5.5, teks_aman_pdf("Adi Putra Pratama, A. P. Par"), border=0, align="C")
 
-    # Bagian C - BAKAT/POTENSI & PESAN
-    banner_bagian("Bagian C - BAKAT/POTENSI & PESAN")
-    baris_label_nilai("Pemahaman karakter anak", raport.get("pemahaman_karakter", "-"))
-    baris_label_nilai("Bakat/Potensi yang terlihat", raport.get("bakat_potensi", "-"))
-    baris_label_nilai("Catatan Kendala Anak", raport.get("catatan_kendala", "-"))
-    baris_label_nilai("Saran untuk Orang Tua", raport.get("saran_orang_tua", "-"))
-
-    # Bagian D - PENILAIAN NUMERIK
-    banner_bagian("Bagian D - PENILAIAN NUMERIK")
-    pdf.set_x(pdf.l_margin)
-    pdf.set_font("Helvetica", "I", 8.5)
-    pdf.set_text_color(70, 80, 95)
-    pdf.multi_cell(
-        w_eff,
-        5,
-        teks_aman_pdf("Keterangan Skala: 1 = Belum Faham | 2 = Belum Bisa | 3 = Bisa | 4 = Sangat Bisa")
-    )
-    pdf.ln(1.5)
-
-    w_mapel = w_eff - 58.0
-    w_skor = 58.0
-    pdf.set_x(pdf.l_margin)
-    pdf.set_fill_color(226, 234, 246)
-    pdf.set_text_color(20, 35, 65)
-    pdf.set_font("Helvetica", "B", 9)
-    pdf.cell(w_mapel, 7, teks_aman_pdf(" Mata Pelajaran / Aspek"), border=1, align="L", fill=True)
-    pdf.cell(w_skor, 7, teks_aman_pdf("Penilaian"), border=1, align="C", fill=True)
-    pdf.ln(7)
-
-    numerik = raport.get("penilaian_numerik", {})
-    pdf.set_text_color(25, 25, 25)
-    for mapel_label in [
-        "Matematika",
-        "Bahasa Indonesia",
-        "Bahasa Inggris",
-        "Ilmu Pengetahuan Alam (IPA)",
-    ]:
-        skor_m = int(numerik.get(mapel_label, 3))
-        ket_m = SKALA_NILAI_NUMERIK.get(skor_m, str(skor_m))
-        pdf.set_x(pdf.l_margin)
-        pdf.set_font("Helvetica", "", 9)
-        pdf.cell(w_mapel, 7, teks_aman_pdf(f" {mapel_label}"), border=1, align="L")
-        pdf.set_font("Helvetica", "B", 9)
-        pdf.cell(w_skor, 7, teks_aman_pdf(ket_m), border=1, align="C")
-        pdf.ln(7)
-
-    pdf.ln(2)
-    pdf.set_x(pdf.l_margin)
-    pdf.set_fill_color(235, 245, 238)
-    pdf.set_text_color(22, 78, 45)
-    pdf.set_font("Helvetica", "B", 10)
-    predikat_teks = teks_aman_pdf(f" Nilai/Predikat Bulan Ini: {raport.get('predikat_bulan_ini', '-')}")
-    pdf.cell(w_eff, 8.5, predikat_teks, border=1, align="L", fill=True)
-    pdf.ln(10)
-
-    out = pdf.output()
-    if isinstance(out, (bytes, bytearray)):
-        return bytes(out)
-    return str(out).encode("latin-1", errors="replace")
+        out = pdf.output()
+        if isinstance(out, (bytes, bytearray)):
+            return bytes(out)
+        return str(out).encode("latin-1", errors="replace")
 
 
 def muat_df_keuangan_aman() -> pd.DataFrame:
