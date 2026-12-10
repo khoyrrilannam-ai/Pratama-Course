@@ -25,17 +25,23 @@ os.makedirs(LOG_DIR, exist_ok=True)
 FACE_CASCADE = cv2.CascadeClassifier(
     cv2.data.haarcascades + "haarcascade_frontalface_default.xml"
 )
+EYE_CASCADE = cv2.CascadeClassifier(
+    cv2.data.haarcascades + "haarcascade_eye.xml"
+)
 
 
-def evaluasi_scan_wajah(img_bgr: np.ndarray, ukuran=(128, 128)):
+def analisis_scan_kompleks(img_bgr: np.ndarray, ukuran=(128, 128)):
     """
-    Mendeteksi wajah, memotong wajah ternormalisasi, membuat preview berbingkai,
-    dan menghitung persentase kualitas scan wajah (0 - 100%).
+    Analisis scan wajah secara berlapis:
+    - Deteksi wajah + mata
+    - Estimasi arah tengokan (Depan / Cenderung Kiri / Cenderung Kanan)
+    - Simetri wajah horizontal
+    - Ketajaman (Laplacian), kecerahan, kontras, dan proporsi frame
     """
     h_orig, w_orig = img_bgr.shape[:2]
-    if w_orig > 540:
-        skala = 540 / w_orig
-        img_bgr = cv2.resize(img_bgr, (540, int(h_orig * skala)))
+    if w_orig > 600:
+        skala = 600 / w_orig
+        img_bgr = cv2.resize(img_bgr, (600, int(h_orig * skala)))
 
     gray = cv2.cvtColor(img_bgr, cv2.COLOR_BGR2GRAY)
     clahe = cv2.createCLAHE(clipLimit=2.0, tileGridSize=(8, 8))
@@ -52,11 +58,55 @@ def evaluasi_scan_wajah(img_bgr: np.ndarray, ukuran=(128, 128)):
     h_img, w_img = gray.shape[:2]
     luas_frame = float(max(1, h_img * w_img))
 
+    jumlah_mata = 0
+    arah_tengokan = "Tidak Terdeteksi"
+    skor_simetri = 30.0
+    crop_fitur_rgb = None
+
     if len(faces) > 0:
         x, y, w, h = max(faces, key=lambda r: r[2] * r[3])
         terdeteksi = True
         cv2.rectangle(preview_bgr, (x, y), (x + w, y + h), (0, 220, 90), 2)
 
+        # Deteksi mata di paruh atas area wajah
+        roi_wajah_norm = gray_norm[y:y + h, x:x + w]
+        roi_wajah_raw = gray[y:y + h, x:x + w]
+        h_paruh = max(20, int(h * 0.6))
+        eyes = EYE_CASCADE.detectMultiScale(
+            roi_wajah_norm[0:h_paruh, :],
+            scaleFactor=1.1,
+            minNeighbors=3,
+            minSize=(14, 14)
+        )
+        jumlah_mata = len(eyes)
+
+        for (ex, ey, ew, eh) in eyes:
+            cv2.rectangle(
+                preview_bgr,
+                (x + ex, y + ey),
+                (x + ex + ew, y + ey + eh),
+                (255, 210, 0),
+                2
+            )
+
+        # Estimasi arah tengokan dari offset pusat wajah & posisi mata
+        pusat_wajah_x = x + (w / 2.0)
+        offset_x = (pusat_wajah_x - (w_img / 2.0)) / (w_img / 2.0)
+
+        offset_mata = 0.0
+        if jumlah_mata >= 1:
+            rata_mata_x = np.mean([ex + (ew / 2.0) for (ex, ey, ew, eh) in eyes])
+            offset_mata = ((rata_mata_x - (w / 2.0)) / (w / 2.0))
+
+        gabungan_offset = (0.55 * offset_x) + (0.45 * offset_mata)
+        if abs(gabungan_offset) < 0.14:
+            arah_tengokan = "Hadap Depan"
+        elif gabungan_offset < -0.14:
+            arah_tengokan = "Cenderung Kiri"
+        else:
+            arah_tengokan = "Cenderung Kanan"
+
+        # Simetri wajah pada crop wajah ternormalisasi
         pad_x = int(w * 0.14)
         pad_y = int(h * 0.10)
         x1 = max(0, x + pad_x)
@@ -67,48 +117,85 @@ def evaluasi_scan_wajah(img_bgr: np.ndarray, ukuran=(128, 128)):
             crop = cv2.resize(gray_norm[y1:y2, x1:x2], ukuran)
             area_wajah_raw = gray[y1:y2, x1:x2]
         else:
-            crop = cv2.resize(gray_norm[y:y + h, x:x + w], ukuran)
-            area_wajah_raw = gray[y:y + h, x:x + w]
+            crop = cv2.resize(roi_wajah_norm, ukuran)
+            area_wajah_raw = roi_wajah_raw
+
+        kiri_w = crop[:, : ukuran[0] // 2].astype(np.float32)
+        kanan_w_flip = cv2.flip(crop[:, ukuran[0] // 2 :], 1).astype(np.float32)
+        mae_simetri = float(np.mean(np.abs(kiri_w - kanan_w_flip)))
+        skor_simetri = max(0.0, min(100.0, 100.0 - (mae_simetri / 65.0) * 100.0))
 
         rasio_area = (w * h) / luas_frame
-        # Skor ukuran wajah ideal sekitar 6% - 45% area frame
         if rasio_area < 0.03:
             skor_ukuran = max(25.0, (rasio_area / 0.03) * 70.0)
         elif rasio_area > 0.65:
             skor_ukuran = max(45.0, 100.0 - ((rasio_area - 0.65) * 80.0))
         else:
             skor_ukuran = 100.0
+
+        crop_fitur_rgb = cv2.cvtColor(
+            cv2.resize(preview_bgr[y:y + h, x:x + w], (192, 192)),
+            cv2.COLOR_BGR2RGB
+        )
     else:
         terdeteksi = False
+        arah_tengokan = "Wajah Belum Terbaca"
         ch, cw = int(h_img * 0.55), int(w_img * 0.55)
         y0, x0 = max(0, (h_img - ch) // 2), max(0, (w_img - cw) // 2)
         cv2.rectangle(preview_bgr, (x0, y0), (x0 + cw, y0 + ch), (255, 180, 0), 2)
         crop = cv2.resize(gray_norm[y0:y0 + ch, x0:x0 + cw], ukuran)
         area_wajah_raw = gray[y0:y0 + ch, x0:x0 + cw]
         skor_ukuran = 20.0
+        crop_fitur_rgb = cv2.cvtColor(
+            cv2.resize(preview_bgr[y0:y0 + ch, x0:x0 + cw], (192, 192)),
+            cv2.COLOR_BGR2RGB
+        )
 
-    # Ketajaman (Laplacian variance) pada area wajah
+    # Ketajaman (Laplacian variance)
     lap_var = float(cv2.Laplacian(area_wajah_raw, cv2.CV_64F).var())
     skor_tajam = max(0.0, min(100.0, (lap_var / 180.0) * 100.0))
 
-    # Kecerahan & kontras area wajah
+    # Kecerahan & kontras
     mean_cahaya = float(np.mean(area_wajah_raw))
     std_kontras = float(np.std(area_wajah_raw))
-    jarak_cahaya = abs(mean_cahaya - 128.0)
-    skor_cahaya = max(0.0, min(100.0, 100.0 - (jarak_cahaya / 110.0) * 85.0))
+    skor_cahaya = max(0.0, min(100.0, 100.0 - (abs(mean_cahaya - 128.0) / 110.0) * 85.0))
     skor_kontras = max(0.0, min(100.0, (std_kontras / 45.0) * 100.0))
+    skor_cahaya_kontras = (skor_cahaya + skor_kontras) / 2.0
 
-    skor_deteksi = 100.0 if terdeteksi else 15.0
+    # Skor deteksi + bonus mata terdeteksi
+    if not terdeteksi:
+        skor_deteksi_mata = 15.0
+    elif jumlah_mata >= 2:
+        skor_deteksi_mata = 100.0
+    elif jumlah_mata == 1:
+        skor_deteksi_mata = 82.0
+    else:
+        skor_deteksi_mata = 68.0
+
     persen_scan = round(
-        (0.35 * skor_deteksi)
+        (0.30 * skor_deteksi_mata)
         + (0.25 * skor_tajam)
-        + (0.20 * skor_ukuran)
-        + (0.20 * ((skor_cahaya + skor_kontras) / 2.0)),
+        + (0.20 * skor_simetri)
+        + (0.15 * skor_cahaya_kontras)
+        + (0.10 * skor_ukuran),
         1
     )
     persen_scan = max(0.0, min(100.0, persen_scan))
 
-    return crop, terdeteksi, cv2.cvtColor(preview_bgr, cv2.COLOR_BGR2RGB), persen_scan
+    detail = {
+        "deteksi_mata": round(skor_deteksi_mata, 1),
+        "ketajaman": round(skor_tajam, 1),
+        "simetri": round(skor_simetri, 1),
+        "cahaya_kontras": round(skor_cahaya_kontras, 1),
+        "ukuran_frame": round(skor_ukuran, 1),
+        "jumlah_mata": jumlah_mata,
+        "arah_tengokan": arah_tengokan,
+        "lap_var": round(lap_var, 1),
+        "mean_cahaya": round(mean_cahaya, 1),
+        "crop_fitur_rgb": crop_fitur_rgb,
+    }
+
+    return crop, terdeteksi, cv2.cvtColor(preview_bgr, cv2.COLOR_BGR2RGB), persen_scan, detail
 
 
 def ekstrak_nama_dari_item(item_name: str) -> str:
@@ -168,7 +255,7 @@ def bangun_model_wajah(folder_db: str, _versi_db: int):
             if laluan_utama is None:
                 laluan_utama = p
 
-            wajah, _, _, _ = evaluasi_scan_wajah(img_bgr)
+            wajah, _, _, _, _ = analisis_scan_kompleks(img_bgr)
             samples.append(wajah)
             labels.append(label_idx)
             samples.append(cv2.flip(wajah, 1))
@@ -196,7 +283,7 @@ def bangun_model_wajah(folder_db: str, _versi_db: int):
 
 
 def cocokkan_wajah(img_bgr: np.ndarray, recognizer, id_to_nama: dict, nama_to_path: dict, ref_vecs_per_nama: dict):
-    wajah_cam, terdeteksi, img_kotak_rgb, _ = evaluasi_scan_wajah(img_bgr)
+    wajah_cam, terdeteksi, img_kotak_rgb, _, _ = analisis_scan_kompleks(img_bgr)
     label_id, lbph_dist = recognizer.predict(wajah_cam)
     nama_cocok = id_to_nama[label_id]
 
@@ -305,9 +392,9 @@ else:
 
 if menu_aktif == "Daftar Diri":
     st.title("Daftar Diri — Scan Wajah Database")
-    st.caption("Sistem men-scan wajah dan menampilkan persentase kualitas scan sebelum disimpan ke database.")
+    st.caption("Analisis scan berlapis: deteksi wajah & mata, estimasi arah tengokan, simetri, ketajaman, dan pencahayaan.")
 
-    col_d1, col_d2 = st.columns([1.1, 1], gap="large")
+    col_d1, col_d2 = st.columns([1.05, 1.25], gap="large")
     with col_d1:
         nama_daftar = st.text_input("Nama Siswa")
         foto_daftar = st.camera_input("Scan Wajah", key="cam_daftar_diri")
@@ -317,20 +404,38 @@ if menu_aktif == "Daftar Diri":
             raw_daftar = foto_daftar.getvalue()
             pil_daftar = Image.open(io.BytesIO(raw_daftar)).convert("RGB")
             bgr_daftar = cv2.cvtColor(np.array(pil_daftar), cv2.COLOR_RGB2BGR)
-            _, terdeteksi_wajah, preview_daftar_rgb, persen_scan = evaluasi_scan_wajah(bgr_daftar)
+            _, terdeteksi_wajah, preview_daftar_rgb, persen_scan, detail = analisis_scan_kompleks(bgr_daftar)
 
-            st.subheader("Hasil Scan Wajah")
-            st.metric("Persentase Scan Wajah", f"{persen_scan}%")
+            st.subheader("Analisis Scan Wajah")
+            m1, m2, m3 = st.columns(3)
+            m1.metric("Skor Scan Total", f"{persen_scan}%")
+            m2.metric("Arah Tengokan", detail["arah_tengokan"])
+            m3.metric("Mata Terdeteksi", f"{detail['jumlah_mata']} mata")
+
             st.progress(min(1.0, max(0.0, persen_scan / 100.0)))
 
-            st.image(preview_daftar_rgb, caption=f"Scan Wajah ({persen_scan}%)", width=320)
+            p_col1, p_col2 = st.columns(2)
+            with p_col1:
+                st.image(preview_daftar_rgb, caption="Deteksi Wajah & Mata", width="stretch")
+            with p_col2:
+                st.image(detail["crop_fitur_rgb"], caption="Crop Area Wajah", width="stretch")
 
-            if terdeteksi_wajah and persen_scan >= 60.0:
-                st.success(f"Scan wajah bagus ({persen_scan}%) — siap disimpan ke database.")
+            st.markdown("**Rincian Kualitas Scan:**")
+            r1, r2 = st.columns(2)
+            with r1:
+                st.caption(f"• Deteksi & Mata: **{detail['deteksi_mata']}%**")
+                st.caption(f"• Ketajaman (Fokus): **{detail['ketajaman']}%** (Var: {detail['lap_var']})")
+                st.caption(f"• Simetri Wajah: **{detail['simetri']}%**")
+            with r2:
+                st.caption(f"• Cahaya & Kontras: **{detail['cahaya_kontras']}%** (Lum: {detail['mean_cahaya']})")
+                st.caption(f"• Proporsi Frame: **{detail['ukuran_frame']}%**")
+
+            if terdeteksi_wajah and persen_scan >= 65.0:
+                st.success(f"Scan sangat baik ({persen_scan}%) — siap disimpan ke database.")
             elif terdeteksi_wajah:
-                st.info(f"Wajah terdeteksi ({persen_scan}%) — bisa disimpan atau scan ulang agar lebih jelas.")
+                st.info(f"Scan terbaca ({persen_scan}%) — bisa disimpan atau ambil scan ulang dengan arah tengokan/cahaya berbeda.")
             else:
-                st.warning(f"Wajah kurang terdeteksi ({persen_scan}%) — hadapkan wajah ke kamera dengan cahaya cukup.")
+                st.warning(f"Wajah belum terdeteksi optimal ({persen_scan}%) — hadapkan wajah ke kamera dengan cahaya cukup.")
 
             if st.button("Simpan ke Database", type="primary"):
                 nama_bersih = " ".join(nama_daftar.strip().split())
@@ -358,7 +463,7 @@ if menu_aktif == "Daftar Diri":
                     ])
                     st.session_state.versi_db += 1
                     st.cache_resource.clear()
-                    st.success(f"Scan wajah **{nama_aman}** ({persen_scan}%) tersimpan ke database (total {jumlah_foto} foto).")
+                    st.success(f"Scan **{nama_aman}** ({persen_scan}% | {detail['arah_tengokan']}) tersimpan ke database (total {jumlah_foto} foto).")
                     st.rerun()
 
     st.divider()
