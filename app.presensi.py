@@ -34,7 +34,7 @@ def analisis_scan_kompleks(img_bgr: np.ndarray, ukuran=(128, 128)):
     """
     Analisis scan wajah secara berlapis:
     - Deteksi wajah + mata
-    - Estimasi arah tengokan (Depan / Cenderung Kiri / Cenderung Kanan)
+    - Estimasi arah tengokan (Hadap Depan / Cenderung Kiri / Cenderung Kanan)
     - Simetri wajah horizontal
     - Ketajaman (Laplacian), kecerahan, kontras, dan proporsi frame
     """
@@ -61,14 +61,12 @@ def analisis_scan_kompleks(img_bgr: np.ndarray, ukuran=(128, 128)):
     jumlah_mata = 0
     arah_tengokan = "Tidak Terdeteksi"
     skor_simetri = 30.0
-    crop_fitur_rgb = None
 
     if len(faces) > 0:
         x, y, w, h = max(faces, key=lambda r: r[2] * r[3])
         terdeteksi = True
         cv2.rectangle(preview_bgr, (x, y), (x + w, y + h), (0, 220, 90), 2)
 
-        # Deteksi mata di paruh atas area wajah
         roi_wajah_norm = gray_norm[y:y + h, x:x + w]
         roi_wajah_raw = gray[y:y + h, x:x + w]
         h_paruh = max(20, int(h * 0.6))
@@ -89,7 +87,6 @@ def analisis_scan_kompleks(img_bgr: np.ndarray, ukuran=(128, 128)):
                 2
             )
 
-        # Estimasi arah tengokan dari offset pusat wajah & posisi mata
         pusat_wajah_x = x + (w / 2.0)
         offset_x = (pusat_wajah_x - (w_img / 2.0)) / (w_img / 2.0)
 
@@ -106,7 +103,6 @@ def analisis_scan_kompleks(img_bgr: np.ndarray, ukuran=(128, 128)):
         else:
             arah_tengokan = "Cenderung Kanan"
 
-        # Simetri wajah pada crop wajah ternormalisasi
         pad_x = int(w * 0.14)
         pad_y = int(h * 0.10)
         x1 = max(0, x + pad_x)
@@ -151,18 +147,15 @@ def analisis_scan_kompleks(img_bgr: np.ndarray, ukuran=(128, 128)):
             cv2.COLOR_BGR2RGB
         )
 
-    # Ketajaman (Laplacian variance)
     lap_var = float(cv2.Laplacian(area_wajah_raw, cv2.CV_64F).var())
     skor_tajam = max(0.0, min(100.0, (lap_var / 180.0) * 100.0))
 
-    # Kecerahan & kontras
     mean_cahaya = float(np.mean(area_wajah_raw))
     std_kontras = float(np.std(area_wajah_raw))
     skor_cahaya = max(0.0, min(100.0, 100.0 - (abs(mean_cahaya - 128.0) / 110.0) * 85.0))
     skor_kontras = max(0.0, min(100.0, (std_kontras / 45.0) * 100.0))
     skor_cahaya_kontras = (skor_cahaya + skor_kontras) / 2.0
 
-    # Skor deteksi + bonus mata terdeteksi
     if not terdeteksi:
         skor_deteksi_mata = 15.0
     elif jumlah_mata >= 2:
@@ -198,13 +191,54 @@ def analisis_scan_kompleks(img_bgr: np.ndarray, ukuran=(128, 128)):
     return crop, terdeteksi, cv2.cvtColor(preview_bgr, cv2.COLOR_BGR2RGB), persen_scan, detail
 
 
+def normalisasi_nama_kunci(nama: str) -> str:
+    """Menyamakan bentuk nama (mengabaikan perbedaan spasi/underscore/huruf besar-kecil)."""
+    return " ".join(nama.replace("_", " ").strip().lower().split())
+
+
 def ekstrak_nama_dari_item(item_name: str) -> str:
     """Mendukung format file 'Nama Siswa.jpg' atau sub-folder 'Nama Siswa/'."""
     base = os.path.splitext(item_name)[0].strip()
     for akhiran in ("_depan", "_kiri", "_kanan", "_1", "_2", "_3"):
         if base.lower().endswith(akhiran):
             base = base[: -len(akhiran)].strip()
-    return base.replace("_", " ").strip()
+    return " ".join(base.replace("_", " ").split()).strip()
+
+
+def hapus_database_nama_sama(folder_db: str, nama_target: str) -> bool:
+    """Menghapus semua entri lama (folder maupun file tunggal) yang namanya sama."""
+    kunci_target = normalisasi_nama_kunci(nama_target)
+    ekstensi_valid = (".jpg", ".jpeg", ".png", ".webp")
+    ada_diganti = False
+
+    for entri in os.listdir(folder_db):
+        penuh = os.path.join(folder_db, entri)
+        if os.path.isdir(penuh):
+            if normalisasi_nama_kunci(entri) == kunci_target:
+                shutil.rmtree(penuh, ignore_errors=True)
+                ada_diganti = True
+        elif entri.lower().endswith(ekstensi_valid):
+            if normalisasi_nama_kunci(ekstrak_nama_dari_item(entri)) == kunci_target:
+                try:
+                    os.remove(penuh)
+                    ada_diganti = True
+                except OSError:
+                    pass
+
+    return ada_diganti
+
+
+def reset_seluruh_database(folder_db: str):
+    """Menghapus seluruh isi folder database wajah."""
+    for entri in os.listdir(folder_db):
+        penuh = os.path.join(folder_db, entri)
+        if os.path.isdir(penuh):
+            shutil.rmtree(penuh, ignore_errors=True)
+        else:
+            try:
+                os.remove(penuh)
+            except OSError:
+                pass
 
 
 def kumpul_sampel_database(folder_db: str):
@@ -215,7 +249,7 @@ def kumpul_sampel_database(folder_db: str):
     for entri in sorted(os.listdir(folder_db)):
         penuh = os.path.join(folder_db, entri)
         if os.path.isdir(penuh):
-            nama_siswa = entri.replace("_", " ").strip()
+            nama_siswa = " ".join(entri.replace("_", " ").split()).strip()
             if not nama_siswa:
                 continue
             for f in sorted(os.listdir(penuh)):
@@ -392,7 +426,7 @@ else:
 
 if menu_aktif == "Daftar Diri":
     st.title("Daftar Diri — Scan Wajah Database")
-    st.caption("Analisis scan berlapis: deteksi wajah & mata, estimasi arah tengokan, simetri, ketajaman, dan pencahayaan.")
+    st.caption("Jika nama sudah ada di database, scan baru akan otomatis menggantikan data lama dengan nama tersebut.")
 
     col_d1, col_d2 = st.columns([1.05, 1.25], gap="large")
     with col_d1:
@@ -433,7 +467,7 @@ if menu_aktif == "Daftar Diri":
             if terdeteksi_wajah and persen_scan >= 65.0:
                 st.success(f"Scan sangat baik ({persen_scan}%) — siap disimpan ke database.")
             elif terdeteksi_wajah:
-                st.info(f"Scan terbaca ({persen_scan}%) — bisa disimpan atau ambil scan ulang dengan arah tengokan/cahaya berbeda.")
+                st.info(f"Scan terbaca ({persen_scan}%) — bisa disimpan atau scan ulang agar lebih jelas.")
             else:
                 st.warning(f"Wajah belum terdeteksi optimal ({persen_scan}%) — hadapkan wajah ke kamera dengan cahaya cukup.")
 
@@ -446,32 +480,47 @@ if menu_aktif == "Daftar Diri":
                 if not nama_aman:
                     st.error("Isi nama siswa terlebih dahulu.")
                 else:
-                    fail_tunggal_lama = os.path.join(FOTO_DB_DIR, f"{nama_aman}.jpg")
+                    diganti = hapus_database_nama_sama(FOTO_DB_DIR, nama_aman)
                     folder_siswa = os.path.join(FOTO_DB_DIR, nama_aman)
                     os.makedirs(folder_siswa, exist_ok=True)
-                    if os.path.exists(fail_tunggal_lama):
-                        shutil.move(fail_tunggal_lama, os.path.join(folder_siswa, f"{nama_aman}_asal.jpg"))
 
                     stamp_scan = datetime.now().strftime("%Y%m%d_%H%M%S_%f")
                     path_simpan = os.path.join(folder_siswa, f"{nama_aman}_{stamp_scan}.jpg")
                     with open(path_simpan, "wb") as f:
                         f.write(raw_daftar)
 
-                    jumlah_foto = len([
-                        f for f in os.listdir(folder_siswa)
-                        if f.lower().endswith((".jpg", ".jpeg", ".png", ".webp"))
-                    ])
                     st.session_state.versi_db += 1
+                    st.session_state.last_result = None
+                    st.session_state.last_hash = None
                     st.cache_resource.clear()
-                    st.success(f"Scan **{nama_aman}** ({persen_scan}% | {detail['arah_tengokan']}) tersimpan ke database (total {jumlah_foto} foto).")
+
+                    if diganti:
+                        st.success(f"Nama **{nama_aman}** sudah ada sebelumnya — data lama otomatis digantikan dengan scan baru ({persen_scan}%).")
+                    else:
+                        st.success(f"Scan **{nama_aman}** ({persen_scan}%) berhasil disimpan ke database.")
                     st.rerun()
 
     st.divider()
-    st.subheader("Daftar Nama di Database")
-    if daftar_nama_siswa:
-        st.write(", ".join(daftar_nama_siswa))
-    else:
-        st.info("Belum ada data wajah. Lakukan scan di menu **Daftar Diri**.")
+    col_db_list, col_db_reset = st.columns([2.2, 1], gap="large")
+
+    with col_db_list:
+        st.subheader("Daftar Nama di Database")
+        if daftar_nama_siswa:
+            st.write(", ".join(daftar_nama_siswa))
+        else:
+            st.info("Belum ada data wajah. Lakukan scan di menu **Daftar Diri**.")
+
+    with col_db_reset:
+        st.subheader("Reset Database")
+        konfirmasi_reset = st.checkbox("Saya yakin ingin menghapus seluruh database wajah")
+        if st.button("Reset Database", type="secondary", disabled=not konfirmasi_reset):
+            reset_seluruh_database(FOTO_DB_DIR)
+            st.session_state.versi_db += 1
+            st.session_state.last_result = None
+            st.session_state.last_hash = None
+            st.cache_resource.clear()
+            st.success("Seluruh database wajah berhasil di-reset.")
+            st.rerun()
 
 else:  # menu_aktif == "Presensi"
     st.title("Presensi — Ambil Foto Absen")
