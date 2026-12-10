@@ -878,6 +878,22 @@ def muat_df_keuangan_aman() -> pd.DataFrame:
     return df_empty
 
 
+@st.dialog("Selamat Bergabung di Pratama Course")
+def tampilkan_popup_selamat_bergabung(info_sukses: dict):
+    st.success(f"Selamat bergabung, **{info_sukses['nama_lengkap']}**, di **Pratama Course**!")
+    st.write(f"**Nama Lengkap:** {info_sukses['nama_lengkap']}")
+    st.write(f"**Kelas:** {info_sukses['kelas']} | **Program Belajar:** {info_sukses['program_belajar']}")
+    st.write(f"**Nama Orang Tua:** {info_sukses['nama_orang_tua']} | **Nomor WhatsApp:** `{info_sukses['no_wa']}`")
+    st.write(f"**Tanggal Masuk:** {info_sukses['tanggal_masuk']} | **Alamat:** {info_sukses['alamat']}")
+    st.write(f"**Bukti Pembayaran & Administrasi:** `{info_sukses['bukti_pembayaran']}`")
+    st.info(
+        f"Kode Akses Login sebagai **Siswa**: **`{info_sukses['kode_akses_siswa']}`**\n\n"
+        "Gunakan peran **Siswa** dan kode akses di atas pada tab **Log in** untuk masuk ke dashboard."
+    )
+    if st.button("Tutup", type="primary", width="stretch", key="btn_tutup_popup_daftar"):
+        st.rerun()
+
+
 def render_bagian_bukti_pembayaran(
     df_keuangan: pd.DataFrame,
     daftar_nama_tagihan: list,
@@ -1011,6 +1027,8 @@ if "user_role" not in st.session_state:
     st.session_state.user_role = None
 if "pendaftaran_sukses" not in st.session_state:
     st.session_state.pendaftaran_sukses = None
+if "buka_popup_daftar" not in st.session_state:
+    st.session_state.buka_popup_daftar = False
 
 # Menu awal sebelum masuk ke dashboard utama: Log in & Daftar Menjadi Siswa Pratama Course
 if not st.session_state.logged_in:
@@ -1125,7 +1143,6 @@ if not st.session_state.logged_in:
                         with open(path_file_bukti, "wb") as f:
                             f.write(bukti_adm_baru.getvalue())
 
-                        # 1. Sambungkan langsung ke database nomor WA keuangan
                         kontak_db = muat_kontak_ortu()
                         kontak_db[nama_bersih] = {
                             "nama_anak": nama_bersih,
@@ -1137,7 +1154,6 @@ if not st.session_state.logged_in:
                         }
                         simpan_kontak_ortu(kontak_db)
 
-                        # 2. Masukkan ke database Daftar Diri agar langsung muncul di pilihan Keuangan
                         db_dd_reg = muat_db_daftar_diri()
                         if nama_bersih not in db_dd_reg:
                             db_dd_reg[nama_bersih] = {
@@ -1147,7 +1163,6 @@ if not st.session_state.logged_in:
                             }
                             simpan_db_daftar_diri(db_dd_reg)
 
-                        # 3. Catat Bukti Pembayaran dan Administrasi ke rekap keuangan
                         df_keu_reg = muat_df_keuangan_aman()
                         tgl_masuk_str = tanggal_masuk_baru.strftime("%Y-%m-%d")
                         baris_keu_reg = pd.DataFrame([{
@@ -1163,7 +1178,6 @@ if not st.session_state.logged_in:
                         df_keu_reg = bersihkan_df_keuangan(df_keu_reg)
                         df_keu_reg.to_csv(KEUANGAN_CSV_PATH, index=False)
 
-                        # 4. Simpan arsip pendaftaran siswa baru
                         kode_akses_siswa = PASSWORD_ROLE["Siswa"]
                         riwayat_daftar = muat_pendaftaran_siswa()
                         riwayat_daftar.append({
@@ -1191,24 +1205,23 @@ if not st.session_state.logged_in:
                             "bukti_pembayaran": nama_file_bukti,
                             "kode_akses_siswa": kode_akses_siswa
                         }
+                        st.session_state.buka_popup_daftar = True
                         st.rerun()
 
                 if st.session_state.pendaftaran_sukses:
-                    info_sukses = st.session_state.pendaftaran_sukses
-                    st.success(
-                        f"Selamat bergabung, **{info_sukses['nama_lengkap']}**, di **Pratama Course**!"
-                    )
-                    with st.container(border=True):
-                        st.markdown("### Selamat Bergabung di Pratama Course")
-                        st.write(f"**Nama Lengkap:** {info_sukses['nama_lengkap']}")
-                        st.write(f"**Kelas:** {info_sukses['kelas']} | **Program Belajar:** {info_sukses['program_belajar']}")
-                        st.write(f"**Nama Orang Tua:** {info_sukses['nama_orang_tua']} | **Nomor WhatsApp:** `{info_sukses['no_wa']}`")
-                        st.write(f"**Tanggal Masuk:** {info_sukses['tanggal_masuk']} | **Alamat:** {info_sukses['alamat']}")
-                        st.write(f"**Bukti Pembayaran & Administrasi:** `{info_sukses['bukti_pembayaran']}`")
-                        st.info(
-                            f"Kode Akses Login sebagai **Siswa**: **`{info_sukses['kode_akses_siswa']}`**\n\n"
-                            "Gunakan peran **Siswa** dan kode akses di atas pada tab **Log in** untuk masuk ke dashboard."
-                        )
+                    if st.session_state.buka_popup_daftar:
+                        st.session_state.buka_popup_daftar = False
+                        tampilkan_popup_selamat_bergabung(st.session_state.pendaftaran_sukses)
+                    else:
+                        info_s = st.session_state.pendaftaran_sukses
+                        if st.button(
+                            f"Lihat Pop-up Kode Akses Siswa ({info_s['nama_lengkap']})",
+                            type="secondary",
+                            width="stretch",
+                            key="btn_buka_ulang_popup_daftar"
+                        ):
+                            tampilkan_popup_selamat_bergabung(info_s)
+
     st.stop()
 
 # Dashboard Utama setelah Log in berhasil
