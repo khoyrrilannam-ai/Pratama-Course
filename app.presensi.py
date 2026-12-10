@@ -1,12 +1,18 @@
 import io
 import os
 import shutil
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
+from zoneinfo import ZoneInfo
 import cv2
 import numpy as np
 import pandas as pd
 import streamlit as st
 from PIL import Image
+
+try:
+    from zoneinfo import ZoneInfoNotFoundError
+except ImportError:
+    ZoneInfoNotFoundError = Exception
 
 st.set_page_config(
     page_title="Presensi Kamera - Pratama Course",
@@ -28,6 +34,14 @@ FACE_CASCADE = cv2.CascadeClassifier(
 EYE_CASCADE = cv2.CascadeClassifier(
     cv2.data.haarcascades + "haarcascade_eye.xml"
 )
+
+
+def waktu_wib_sekarang() -> datetime:
+    """Mengembalikan waktu saat ini dalam zona waktu WIB (Asia/Jakarta, UTC+7)."""
+    try:
+        return datetime.now(ZoneInfo("Asia/Jakarta"))
+    except ZoneInfoNotFoundError:
+        return datetime.now(timezone(timedelta(hours=7)))
 
 
 def analisis_scan_kompleks(img_bgr: np.ndarray, ukuran=(128, 128)):
@@ -192,12 +206,10 @@ def analisis_scan_kompleks(img_bgr: np.ndarray, ukuran=(128, 128)):
 
 
 def normalisasi_nama_kunci(nama: str) -> str:
-    """Menyamakan bentuk nama (mengabaikan perbedaan spasi/underscore/huruf besar-kecil)."""
     return " ".join(nama.replace("_", " ").strip().lower().split())
 
 
 def ekstrak_nama_dari_item(item_name: str) -> str:
-    """Mendukung format file 'Nama Siswa.jpg' atau sub-folder 'Nama Siswa/'."""
     base = os.path.splitext(item_name)[0].strip()
     for akhiran in ("_depan", "_kiri", "_kanan", "_1", "_2", "_3"):
         if base.lower().endswith(akhiran):
@@ -206,7 +218,6 @@ def ekstrak_nama_dari_item(item_name: str) -> str:
 
 
 def hapus_database_nama_sama(folder_db: str, nama_target: str) -> bool:
-    """Menghapus semua entri lama (folder maupun file tunggal) yang namanya sama."""
     kunci_target = normalisasi_nama_kunci(nama_target)
     ekstensi_valid = (".jpg", ".jpeg", ".png", ".webp")
     ada_diganti = False
@@ -229,7 +240,6 @@ def hapus_database_nama_sama(folder_db: str, nama_target: str) -> bool:
 
 
 def reset_seluruh_database(folder_db: str):
-    """Menghapus seluruh isi folder database wajah."""
     for entri in os.listdir(folder_db):
         penuh = os.path.join(folder_db, entri)
         if os.path.isdir(penuh):
@@ -242,7 +252,6 @@ def reset_seluruh_database(folder_db: str):
 
 
 def kumpul_sampel_database(folder_db: str):
-    """Mengumpulkan semua sampel foto rujukan per nama siswa."""
     ekstensi_valid = (".jpg", ".jpeg", ".png", ".webp")
     rekod_per_nama = {}
 
@@ -343,8 +352,11 @@ def cocokkan_wajah(img_bgr: np.ndarray, recognizer, id_to_nama: dict, nama_to_pa
     }
 
 
-def simpan_presensi(df_rekap: pd.DataFrame, nama_siswa: str, skor: float, raw_bytes: bytes, tgl_str: str, jam_str: str) -> pd.DataFrame:
-    stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+def simpan_presensi(df_rekap: pd.DataFrame, nama_siswa: str, skor: float, raw_bytes: bytes, now_wib: datetime) -> pd.DataFrame:
+    tgl_str = now_wib.strftime("%Y-%m-%d")
+    jam_str = now_wib.strftime("%H:%M:%S")
+    stamp = now_wib.strftime("%Y%m%d_%H%M%S")
+
     nama_aman = "".join(
         c if c.isalnum() or c in (" ", "_", "-") else "_" for c in nama_siswa
     ).strip().replace(" ", "_")
@@ -368,14 +380,55 @@ def simpan_presensi(df_rekap: pd.DataFrame, nama_siswa: str, skor: float, raw_by
     return df_baru
 
 
-def buat_file_excel(df: pd.DataFrame) -> bytes:
+def hapus_bukti_foto(nama_bukti: str):
+    if not nama_bukti:
+        return
+    nama_bersih = os.path.basename(str(nama_bukti).strip())
+    if not nama_bersih:
+        return
+    path_bukti = os.path.join(LOG_DIR, nama_bersih)
+    if os.path.exists(path_bukti) and os.path.isfile(path_bukti):
+        try:
+            os.remove(path_bukti)
+        except OSError:
+            pass
+
+
+def nama_sheet_aman(judul: str, dipakai: set) -> str:
+    bersih = "".join(c for c in str(judul) if c not in r'[]:*?/\\').strip()
+    if not bersih:
+        bersih = "Tanggal"
+    bersih = bersih[:31]
+    kandidat = bersih
+    counter = 2
+    while kandidat in dipakai:
+        suffix = f"_{counter}"
+        kandidat = f"{bersih[: 31 - len(suffix)]}{suffix}"
+        counter += 1
+    dipakai.add(kandidat)
+    return kandidat
+
+
+def buat_file_excel_per_tanggal(df: pd.DataFrame) -> bytes:
+    """Membuat file Excel (.xlsx) yang dikelompokkan per tanggal (satu sheet per tanggal)."""
     output = io.BytesIO()
+    sheet_terpakai = set()
+
     with pd.ExcelWriter(output, engine="openpyxl") as writer:
-        df.to_excel(writer, index=False, sheet_name="Presensi")
-        ws = writer.sheets["Presensi"]
-        for col_cells in ws.columns:
-            lebar_maks = max(len(str(cell.value or "")) for cell in col_cells)
-            ws.column_dimensions[col_cells[0].column_letter].width = max(lebar_maks + 4, 14)
+        if df.empty:
+            kosong_df = pd.DataFrame(columns=["Tanggal", "Jam", "Nama Siswa", "Status", "Kemiripan (%)", "Bukti Foto"])
+            kosong_df.to_excel(writer, index=False, sheet_name=nama_sheet_aman("Rekap", sheet_terpakai))
+        else:
+            tanggal_unik = sorted(df["Tanggal"].astype(str).unique(), reverse=True)
+            for tgl in tanggal_unik:
+                sub_df = df[df["Tanggal"].astype(str) == tgl].copy()
+                ws_name = nama_sheet_aman(tgl, sheet_terpakai)
+                sub_df.to_excel(writer, index=False, sheet_name=ws_name)
+                ws = writer.sheets[ws_name]
+                for col_cells in ws.columns:
+                    lebar_maks = max(len(str(cell.value or "")) for cell in col_cells)
+                    ws.column_dimensions[col_cells[0].column_letter].width = max(lebar_maks + 4, 14)
+
     return output.getvalue()
 
 
@@ -484,7 +537,8 @@ if menu_aktif == "Daftar Diri":
                     folder_siswa = os.path.join(FOTO_DB_DIR, nama_aman)
                     os.makedirs(folder_siswa, exist_ok=True)
 
-                    stamp_scan = datetime.now().strftime("%Y%m%d_%H%M%S_%f")
+                    now_wib = waktu_wib_sekarang()
+                    stamp_scan = now_wib.strftime("%Y%m%d_%H%M%S_%f")
                     path_simpan = os.path.join(folder_siswa, f"{nama_aman}_{stamp_scan}.jpg")
                     with open(path_simpan, "wb") as f:
                         f.write(raw_daftar)
@@ -524,7 +578,7 @@ if menu_aktif == "Daftar Diri":
 
 else:  # menu_aktif == "Presensi"
     st.title("Presensi — Ambil Foto Absen")
-    st.caption("Ambil foto absen → Cocokkan dengan database Daftar Diri → Cocok = Hadir, Beda = Tidak Cocok.")
+    st.caption("Waktu tercatat otomatis sesuai WIB (Asia/Jakarta). Ambil foto absen → Cocok = Hadir, Beda = Tidak Cocok.")
 
     if recognizer is None or not id_to_nama:
         st.warning("Database wajah masih kosong. Silakan buka menu **Daftar Diri** di sidebar terlebih dahulu.")
@@ -546,12 +600,12 @@ else:  # menu_aktif == "Presensi"
                     hasil = cocokkan_wajah(img_bgr, recognizer, id_to_nama, nama_to_path, ref_vecs_per_nama)
                     is_cocok = hasil["skor"] >= batas_cocok
 
-                    now = datetime.now()
-                    tgl_str = now.strftime("%Y-%m-%d")
-                    jam_str = now.strftime("%H:%M:%S")
+                    now_wib = waktu_wib_sekarang()
+                    tgl_str = now_wib.strftime("%Y-%m-%d")
+                    jam_str = now_wib.strftime("%H:%M:%S")
 
                     if is_cocok and st.session_state.saved_hash != img_hash:
-                        df_rekap = simpan_presensi(df_rekap, hasil["nama"], hasil["skor"], raw_bytes, tgl_str, jam_str)
+                        df_rekap = simpan_presensi(df_rekap, hasil["nama"], hasil["skor"], raw_bytes, now_wib)
                         st.session_state.saved_hash = img_hash
 
                     st.session_state.last_result = {
@@ -561,6 +615,7 @@ else:  # menu_aktif == "Presensi"
                         "skor": hasil["skor"],
                         "tanggal": tgl_str,
                         "jam": jam_str,
+                        "now_wib": now_wib,
                         "foto_db": hasil["path"],
                         "foto_cam": raw_bytes,
                         "preview_rgb": hasil["preview_rgb"]
@@ -575,7 +630,7 @@ else:  # menu_aktif == "Presensi"
             elif res["cocok"]:
                 st.success(
                     f"**{res['nama_terdekat']}** — Status: **Hadir** "
-                    f"({res['tanggal']} {res['jam']} | Kemiripan: {res['skor']}%)"
+                    f"({res['tanggal']} {res['jam']} WIB | Kemiripan: {res['skor']}%)"
                 )
                 c1, c2 = st.columns(2)
                 with c1:
@@ -595,7 +650,7 @@ else:  # menu_aktif == "Presensi"
                     key=f"pilih_{res['hash']}"
                 )
                 if st.button("Catat Hadir", type="primary", key=f"btn_{res['hash']}"):
-                    df_rekap = simpan_presensi(df_rekap, pilihan_manual, res["skor"], res["foto_cam"], res["tanggal"], res["jam"])
+                    df_rekap = simpan_presensi(df_rekap, pilihan_manual, res["skor"], res["foto_cam"], res["now_wib"])
                     st.session_state.saved_hash = res["hash"]
                     st.success(f"**{pilihan_manual}** berhasil dicatat **Hadir**.")
                     st.rerun()
@@ -604,16 +659,66 @@ else:  # menu_aktif == "Presensi"
 
     col_judul, col_dl = st.columns([3, 1])
     with col_judul:
-        st.subheader("Rekap Kehadiran")
+        st.subheader("Rekap Kehadiran (Dikelompokkan Per Tanggal)")
     with col_dl:
-        excel_data = buat_file_excel(df_rekap)
+        excel_data = buat_file_excel_per_tanggal(df_rekap)
+        tgl_unduh = waktu_wib_sekarang().strftime("%Y-%m-%d")
         st.download_button(
             label="Download Excel (.xlsx)",
             data=excel_data,
-            file_name=f"Presensi_Pratama_Course_{datetime.now().strftime('%Y-%m-%d')}.xlsx",
+            file_name=f"Presensi_Pratama_Course_{tgl_unduh}.xlsx",
             mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
             type="primary",
             width="stretch"
         )
 
-    st.dataframe(df_rekap.iloc[::-1], width="stretch", hide_index=True)
+    if df_rekap.empty:
+        st.info("Belum ada data rekap kehadiran.")
+    else:
+        daftar_tanggal = sorted(df_rekap["Tanggal"].astype(str).unique(), reverse=True)
+        opsi_filter = ["Semua Tanggal"] + daftar_tanggal
+        filter_tgl = st.selectbox("Filter Kelompok Tanggal", options=opsi_filter)
+
+        with st.expander("Hapus Data Rekap Kehadiran", expanded=False):
+            df_dengan_idx = df_rekap.reset_index().rename(columns={"index": "Baris"})
+            label_baris = {
+                int(row["Baris"]): f"#{int(row['Baris']) + 1} | {row['Tanggal']} {row['Jam']} — {row['Nama Siswa']} ({row['Status']})"
+                for _, row in df_dengan_idx.iloc[::-1].iterrows()
+            }
+            baris_dipilih = st.multiselect(
+                "Pilih baris yang ingin dihapus:",
+                options=list(label_baris.keys()),
+                format_func=lambda idx_val: label_baris[idx_val]
+            )
+            if st.button("Hapus Baris Terpilih", type="secondary", disabled=not baris_dipilih):
+                for idx_val in baris_dipilih:
+                    if idx_val in df_rekap.index:
+                        hapus_bukti_foto(df_rekap.loc[idx_val, "Bukti Foto"])
+                df_rekap = df_rekap.drop(index=baris_dipilih).reset_index(drop=True)
+                df_rekap.to_csv(CSV_PATH, index=False)
+                st.success(f"{len(baris_dipilih)} baris rekap berhasil dihapus.")
+                st.rerun()
+
+            if daftar_tanggal:
+                c_ht1, c_ht2 = st.columns([2, 1])
+                with c_ht1:
+                    tgl_hapus = st.selectbox("Atau hapus seluruh data pada tanggal:", options=daftar_tanggal, key="tgl_hapus_select")
+                with c_ht2:
+                    st.write("")
+                    st.write("")
+                    if st.button("Hapus Tanggal Ini", key="btn_hapus_tgl"):
+                        mask_tgl = df_rekap["Tanggal"].astype(str) == str(tgl_hapus)
+                        for _, r_del in df_rekap[mask_tgl].iterrows():
+                            hapus_bukti_foto(r_del["Bukti Foto"])
+                        df_rekap = df_rekap[~mask_tgl].reset_index(drop=True)
+                        df_rekap.to_csv(CSV_PATH, index=False)
+                        st.success(f"Seluruh rekap tanggal **{tgl_hapus}** berhasil dihapus.")
+                        st.rerun()
+
+        tanggal_tampil = daftar_tanggal if filter_tgl == "Semua Tanggal" else [filter_tgl]
+        for tgl in tanggal_tampil:
+            sub_df = df_rekap[df_rekap["Tanggal"].astype(str) == str(tgl)].copy()
+            sub_df = sub_df.iloc[::-1].reset_index(drop=True)
+            with st.container(border=True):
+                st.markdown(f"**Tanggal: {tgl}** ({len(sub_df)} catatan)")
+                st.dataframe(sub_df, width="stretch", hide_index=True)
