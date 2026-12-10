@@ -1,43 +1,131 @@
+import io
 import os
 from datetime import datetime
+import cv2
+import numpy as np
 import pandas as pd
 import streamlit as st
+from PIL import Image
 
 st.set_page_config(
-    page_title="Presensi Online - Pratama Course",
+    page_title="Presensi Kamera - Pratama Course",
     layout="wide"
 )
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
-FOTO_REFERENSI_DIR = os.path.join(BASE_DIR, "Siswa Les")
+FOTO_DB_DIR = os.path.join(BASE_DIR, "Siswa Les")
 LOG_DIR = os.path.join(BASE_DIR, "log_presensi")
 CSV_PATH = os.path.join(LOG_DIR, "rekap_presensi.csv")
 LOGO_PATH = os.path.join(BASE_DIR, "Logo Les.jpg")
 
-os.makedirs(FOTO_REFERENSI_DIR, exist_ok=True)
+os.makedirs(FOTO_DB_DIR, exist_ok=True)
 os.makedirs(LOG_DIR, exist_ok=True)
 
-# Tampilkan logo jika tersedia
+FACE_CASCADE = cv2.CascadeClassifier(
+    cv2.data.haarcascades + "haarcascade_frontalface_default.xml"
+)
+
+
+def siapkan_fitur_wajah(img_bgr: np.ndarray, ukuran=(160, 160)) -> np.ndarray:
+    """Mengambil area wajah (atau bagian tengah jika wajah tidak terdeteksi) lalu menormalisasinya."""
+    h_orig, w_orig = img_bgr.shape[:2]
+    if w_orig > 640:
+        skala = 640 / w_orig
+        img_bgr = cv2.resize(img_bgr, (640, int(h_orig * skala)))
+
+    gray = cv2.cvtColor(img_bgr, cv2.COLOR_BGR2GRAY)
+    faces = FACE_CASCADE.detectMultiScale(
+        cv2.equalizeHist(gray),
+        scaleFactor=1.1,
+        minNeighbors=4,
+        minSize=(50, 50)
+    )
+
+    if len(faces) > 0:
+        x, y, w, h = max(faces, key=lambda r: r[2] * r[3])
+        crop = gray[y:y + h, x:x + w]
+    else:
+        h, w = gray.shape[:2]
+        ch, cw = int(h * 0.65), int(w * 0.65)
+        y0, x0 = (h - ch) // 2, (w - cw) // 2
+        crop = gray[y0:y0 + ch, x0:x0 + cw]
+
+    return cv2.resize(cv2.equalizeHist(crop), ukuran)
+
+
+@st.cache_resource(show_spinner="Memuat database foto siswa...")
+def muat_database_foto(folder_db: str):
+    """Membaca semua foto di folder Siswa Les dan memakai nama file sebagai nama siswa."""
+    ekstensi_valid = (".jpg", ".jpeg", ".png", ".webp")
+    file_list = sorted([
+        f for f in os.listdir(folder_db)
+        if f.lower().endswith(ekstensi_valid)
+    ])
+
+    data_siswa = []
+    for nama_file in file_list:
+        nama_siswa = os.path.splitext(nama_file)[0].strip()
+        full_path = os.path.join(folder_db, nama_file)
+
+        img_arr = np.fromfile(full_path, dtype=np.uint8)
+        img_bgr = cv2.imdecode(img_arr, cv2.IMREAD_COLOR)
+        if img_bgr is None:
+            continue
+
+        fitur = siapkan_fitur_wajah(img_bgr)
+        data_siswa.append({
+            "nama": nama_siswa,
+            "path": full_path,
+            "fitur": fitur
+        })
+
+    return data_siswa
+
+
+def cocokkan_dengan_database(img_bgr: np.ndarray, data_siswa: list):
+    """Mencocokkan foto kamera ke database foto siswa dan mengembalikan kecocokan terbaik."""
+    fitur_kamera = siapkan_fitur_wajah(img_bgr).astype(np.float32)
+
+    terbaik = None
+    jarak_terkecil = float("inf")
+
+    for item in data_siswa:
+        fitur_db = item["fitur"].astype(np.float32)
+        jarak = float(np.mean(np.abs(fitur_kamera - fitur_db)))
+        if jarak < jarak_terkecil:
+            jarak_terkecil = jarak
+            terbaik = item
+
+    skor_persen = max(0.0, min(100.0, round(100.0 - (jarak_terkecil * 1.4), 1)))
+    return terbaik, skor_persen
+
+
+def buat_file_excel(df: pd.DataFrame) -> bytes:
+    """Membuat file Excel (.xlsx) dari rekap kehadiran."""
+    output = io.BytesIO()
+    with pd.ExcelWriter(output, engine="openpyxl") as writer:
+        df.to_excel(writer, index=False, sheet_name="Presensi")
+        ws = writer.sheets["Presensi"]
+        for col_cells in ws.columns:
+            lebar_maks = max(len(str(cell.value or "")) for cell in col_cells)
+            ws.column_dimensions[col_cells[0].column_letter].width = max(lebar_maks + 4, 14)
+    return output.getvalue()
+
+
 if os.path.exists(LOGO_PATH):
-    st.sidebar.image(LOGO_PATH, use_container_width=True)
+    st.sidebar.image(LOGO_PATH, width="stretch")
 
-st.sidebar.title("Navigasi Pratama Course")
-st.sidebar.caption("Presensi Online Berbasis Kamera")
+st.title("Presensi Kamera — Pratama Course")
+st.caption("Ambil foto lewat kamera → Otomatis Hadir → Cocokkan database foto → Nama sesuai nama file foto.")
 
-# Muat database nama & foto siswa otomatis dari folder "Siswa Les"
-EKSTENSI_VALID = (".jpg", ".jpeg", ".png", ".webp")
-daftar_file_foto = sorted([
-    f for f in os.listdir(FOTO_REFERENSI_DIR)
-    if f.lower().endswith(EKSTENSI_VALID)
-])
+data_siswa = muat_database_foto(FOTO_DB_DIR)
+if not data_siswa:
+    st.error(f"Tidak ada foto di folder `{FOTO_DB_DIR}`.")
+    st.stop()
 
-database_siswa = {
-    os.path.splitext(nama_file)[0]: os.path.join(FOTO_REFERENSI_DIR, nama_file)
-    for nama_file in daftar_file_foto
-}
+st.sidebar.info(f"Total Foto Database: **{len(data_siswa)} siswa**")
 
-# Load atau buat file CSV rekap presensi
-kolom_rekap = ["tanggal", "jam", "nama_siswa", "status", "foto_bukti"]
+kolom_rekap = ["Tanggal", "Jam", "Nama Siswa", "Status", "Kemiripan (%)", "Bukti Foto"]
 if os.path.exists(CSV_PATH):
     df_rekap = pd.read_csv(CSV_PATH)
     for col in kolom_rekap:
@@ -48,103 +136,96 @@ else:
     df_rekap = pd.DataFrame(columns=kolom_rekap)
     df_rekap.to_csv(CSV_PATH, index=False)
 
-st.title("Presensi Online — Pratama Course")
-st.caption("Pilih nama siswa, cocokkan foto database, lalu ambil foto bukti presensi melalui kamera.")
+if "last_hash" not in st.session_state:
+    st.session_state.last_hash = None
+if "last_result" not in st.session_state:
+    st.session_state.last_result = None
 
-if not database_siswa:
-    st.warning(f"Tidak ada file foto siswa ditemukan di folder `{FOTO_REFERENSI_DIR}`.")
-    st.stop()
+col_cam, col_info = st.columns([1.2, 1], gap="large")
 
-st.sidebar.info(f"Total Siswa Terdaftar: **{len(database_siswa)}**")
-
-col_kiri, col_kanan = st.columns([1, 1.35], gap="large")
-
-with col_kiri:
-    st.subheader("1. Pilih Siswa & Cek Foto")
-    daftar_nama = list(database_siswa.keys())
-    nama_terpilih = st.selectbox("Nama Siswa", daftar_nama)
-    foto_ref_path = database_siswa[nama_terpilih]
-
-    st.image(
-        foto_ref_path,
-        caption=f"Foto Database: {nama_terpilih}",
-        width=250
-    )
-
-    status_presensi = st.radio(
-        "Status Presensi",
-        ["Hadir", "Izin", "Sakit"],
-        horizontal=True
-    )
-
-with col_kanan:
-    st.subheader("2. Koneksi Kamera & Simpan Presensi")
-    foto_kamera = st.camera_input("Ambil Foto Bukti Presensi")
+with col_cam:
+    st.subheader("1. Ambil Gambar Melalui Kamera")
+    foto_kamera = st.camera_input("Ambil Foto Siswa")
 
     if foto_kamera is not None:
-        st.image(foto_kamera, caption="Preview Foto Kamera", width=250)
+        raw_bytes = foto_kamera.getvalue()
+        img_hash = hash(raw_bytes)
 
-    if st.button("Simpan Presensi", type="primary", use_container_width=True):
-        if status_presensi == "Hadir" and foto_kamera is None:
-            st.error("Untuk status **Hadir**, ambil foto melalui kamera terlebih dahulu.")
-            st.stop()
+        if st.session_state.last_hash != img_hash:
+            pil_img = Image.open(io.BytesIO(raw_bytes)).convert("RGB")
+            img_bgr = cv2.cvtColor(np.array(pil_img), cv2.COLOR_RGB2BGR)
 
-        now = datetime.now()
-        tgl_str = now.strftime("%Y-%m-%d")
-        jam_str = now.strftime("%H:%M:%S")
-        stamp_file = now.strftime("%Y%m%d_%H%M%S")
+            # Ada foto -> langsung Hadir, lalu cocokkan dengan database foto
+            cocok, skor = cocokkan_dengan_database(img_bgr, data_siswa)
+            nama_terdeteksi = cocok["nama"]
 
-        nama_aman = "".join(c if c.isalnum() or c in (" ", "_", "-") else "_" for c in nama_terpilih).strip().replace(" ", "_")
-        path_bukti = ""
+            now = datetime.now()
+            tgl_str = now.strftime("%Y-%m-%d")
+            jam_str = now.strftime("%H:%M:%S")
+            stamp = now.strftime("%Y%m%d_%H%M%S")
 
-        if foto_kamera is not None:
-            nama_file_bukti = f"{nama_aman}_{stamp_file}.jpg"
-            path_bukti_penuh = os.path.join(LOG_DIR, nama_file_bukti)
-            with open(path_bukti_penuh, "wb") as f:
-                f.write(foto_kamera.getbuffer())
-            path_bukti = os.path.join("log_presensi", nama_file_bukti)
+            nama_aman = "".join(
+                c if c.isalnum() or c in (" ", "_", "-") else "_" for c in nama_terdeteksi
+            ).strip().replace(" ", "_")
+            nama_bukti = f"{nama_aman}_{stamp}.jpg"
+            path_bukti = os.path.join(LOG_DIR, nama_bukti)
 
-        baris_baru = pd.DataFrame([{
-            "tanggal": tgl_str,
-            "jam": jam_str,
-            "nama_siswa": nama_terpilih,
-            "status": status_presensi,
-            "foto_bukti": path_bukti
-        }])
+            with open(path_bukti, "wb") as f:
+                f.write(raw_bytes)
 
-        df_rekap = pd.concat([df_rekap, baris_baru], ignore_index=True)
-        df_rekap.to_csv(CSV_PATH, index=False)
+            baris_baru = pd.DataFrame([{
+                "Tanggal": tgl_str,
+                "Jam": jam_str,
+                "Nama Siswa": nama_terdeteksi,
+                "Status": "Hadir",
+                "Kemiripan (%)": skor,
+                "Bukti Foto": nama_bukti
+            }])
 
-        st.success(f"Presensi **{nama_terpilih}** ({status_presensi}) berhasil disimpan pada **{tgl_str}** pukul **{jam_str}**.")
-        st.rerun()
+            df_rekap = pd.concat([df_rekap, baris_baru], ignore_index=True)
+            df_rekap.to_csv(CSV_PATH, index=False)
+
+            st.session_state.last_hash = img_hash
+            st.session_state.last_result = {
+                "nama": nama_terdeteksi,
+                "status": "Hadir",
+                "skor": skor,
+                "tanggal": tgl_str,
+                "jam": jam_str,
+                "foto_db": cocok["path"],
+                "foto_cam": raw_bytes
+            }
+
+with col_info:
+    st.subheader("2. Hasil Pencocokan & Status")
+    res = st.session_state.last_result
+    if res is None:
+        st.info("Ambil foto melalui kamera untuk mencatat kehadiran.")
+    else:
+        st.success(
+            f"**{res['nama']}** — Status: **{res['status']}** "
+            f"({res['tanggal']} {res['jam']} | Kemiripan: {res['skor']}%)"
+        )
+        c1, c2 = st.columns(2)
+        with c1:
+            st.image(res["foto_cam"], caption="Foto Kamera", width="stretch")
+        with c2:
+            st.image(res["foto_db"], caption=f"Database: {res['nama']}", width="stretch")
 
 st.divider()
-st.subheader("Rekap Presensi Tersimpan")
 
-col_f1, col_f2, col_f3 = st.columns(3)
-with col_f1:
-    filter_tanggal = st.text_input("Filter Tanggal (YYYY-MM-DD)", value="")
-with col_f2:
-    filter_nama = st.selectbox("Filter Siswa", ["Semua Siswa"] + daftar_nama)
-with col_f3:
-    filter_status = st.selectbox("Filter Status", ["Semua Status", "Hadir", "Izin", "Sakit"])
+col_judul, col_dl = st.columns([3, 1])
+with col_judul:
+    st.subheader("Rekap Kehadiran")
+with col_dl:
+    excel_data = buat_file_excel(df_rekap)
+    st.download_button(
+        label="Download Excel (.xlsx)",
+        data=excel_data,
+        file_name=f"Presensi_Pratama_Course_{datetime.now().strftime('%Y-%m-%d')}.xlsx",
+        mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        type="primary",
+        width="stretch"
+    )
 
-df_tampil = df_rekap.copy()
-if not df_tampil.empty:
-    if filter_tanggal.strip():
-        df_tampil = df_tampil[df_tampil["tanggal"].astype(str) == filter_tanggal.strip()]
-    if filter_nama != "Semua Siswa":
-        df_tampil = df_tampil[df_tampil["nama_siswa"] == filter_nama]
-    if filter_status != "Semua Status":
-        df_tampil = df_tampil[df_tampil["status"] == filter_status]
-
-st.dataframe(df_tampil.iloc[::-1], use_container_width=True, hide_index=True)
-
-if not df_rekap.empty:
-    with open(CSV_PATH, "rb") as f:
-        st.download_button(
-            label="Unduh Rekap Presensi (CSV)",
-            data=f.read(),
-            file_name="rekap_presensi_pratama_course.csv",
-            mime="text/csv"
-        )
+st.dataframe(df_rekap.iloc[::-1], width="stretch", hide_index=True)
