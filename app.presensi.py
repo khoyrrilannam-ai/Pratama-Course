@@ -30,6 +30,7 @@ LOG_DIR = os.path.join(BASE_DIR, "log_presensi")
 CSV_PATH = os.path.join(LOG_DIR, "rekap_presensi.csv")
 DAFTAR_DIRI_DB_PATH = os.path.join(LOG_DIR, "database_daftar_diri.json")
 DAFTAR_DIRI_FOTO_DIR = os.path.join(LOG_DIR, "foto_daftar_diri")
+PENDAFTARAN_SISWA_PATH = os.path.join(LOG_DIR, "pendaftaran_siswa_baru.json")
 KONTAK_ORTU_PATH = os.path.join(LOG_DIR, "kontak_ortu.json")
 KEUANGAN_CFG_PATH = os.path.join(LOG_DIR, "keuangan_config.json")
 BUKTI_BAYAR_DIR = os.path.join(LOG_DIR, "bukti_pembayaran")
@@ -47,7 +48,17 @@ PASSWORD_ROLE = {
     "Administrator": "040424",
 }
 
-JENIS_KELAS_OPSI = ["Reguler", "Private", "Door to door"]
+KELAS_PENDAFTARAN_OPSI = ["Preschool", "TK", "Kelas 1 SD", "Kelas 2 SD"]
+PROGRAM_BELAJAR_OPSI = [
+    "Calistung",
+    "Matematika",
+    "Bahasa Indonesia",
+    "Program Bilingual",
+    "Pemahanan Psikologi Dasar",
+]
+
+JENIS_KELAS_OPSI = ["Reguler", "Private", "Door to door", "Tutor"]
+JENIS_KELAS_TAGIHAN = ["Reguler", "Private", "Door to door"]
 KOLOM_REKAP = ["Tanggal", "Jam Presensi", "Nama", "Jenis Kelas", "Status Kehadiran", "Kemiripan (%)", "Bukti Foto"]
 KOLOM_PDF_PRESENSI = ["Nama", "Jam Presensi", "Jenis Kelas", "Status Kehadiran"]
 KOLOM_KEUANGAN_INTI = ["Nama Anak", "Bukti Pembayaran", "Tanggal"]
@@ -130,6 +141,14 @@ def simpan_db_daftar_diri(db_daftar: dict):
     simpan_json_aman(DAFTAR_DIRI_DB_PATH, db_daftar)
 
 
+def muat_pendaftaran_siswa() -> list:
+    return muat_json_aman(PENDAFTARAN_SISWA_PATH, [])
+
+
+def simpan_pendaftaran_siswa(data_list: list):
+    simpan_json_aman(PENDAFTARAN_SISWA_PATH, data_list)
+
+
 def muat_kontak_ortu() -> dict:
     return muat_json_aman(KONTAK_ORTU_PATH, {})
 
@@ -178,6 +197,8 @@ def format_rupiah(nominal: int) -> str:
 
 def info_tagihan_kelas(jenis_kelas: str, cfg: dict):
     kls = str(jenis_kelas or "Reguler").strip()
+    if kls == "Tutor":
+        return 0, "Tenaga Pengajar (Tidak Ditagih)"
     if kls == "Private":
         nom = int(cfg.get("tarif_private", 150000))
         return nom, format_rupiah(nom)
@@ -845,24 +866,36 @@ def buat_excel_keuangan(df_keu: pd.DataFrame) -> bytes:
     return output.getvalue()
 
 
+def muat_df_keuangan_aman() -> pd.DataFrame:
+    if os.path.exists(KEUANGAN_CSV_PATH):
+        try:
+            df_keu_raw = pd.read_csv(KEUANGAN_CSV_PATH, dtype=str)
+            return bersihkan_df_keuangan(df_keu_raw)
+        except Exception:
+            return pd.DataFrame(columns=KOLOM_KEUANGAN_SIMPAN)
+    df_empty = pd.DataFrame(columns=KOLOM_KEUANGAN_SIMPAN)
+    df_empty.to_csv(KEUANGAN_CSV_PATH, index=False)
+    return df_empty
+
+
 def render_bagian_bukti_pembayaran(
     df_keuangan: pd.DataFrame,
-    daftar_nama_keu: list,
+    daftar_nama_tagihan: list,
     db_daftar_diri: dict,
     kontak_by_key: dict,
     cfg_keu: dict,
     now_wib: datetime,
     allow_delete: bool = True
 ) -> pd.DataFrame:
-    """Komponen Bukti Pembayaran Orang Tua + Rekap Bukti Pembayaran."""
+    """Komponen Bukti Pembayaran Orang Tua + Rekap Bukti Pembayaran (khusus jenis kelas penagihan, bukan Tutor)."""
     st.subheader("Bukti Pembayaran Orang Tua")
 
-    if not daftar_nama_keu:
-        st.warning("Belum ada nama anak di database **Daftar Diri**. Silakan daftarkan di menu **Daftar Diri** terlebih dahulu.")
+    if not daftar_nama_tagihan:
+        st.warning("Belum ada nama siswa (non-Tutor) di database **Daftar Diri**. Silakan daftarkan di menu **Daftar Diri** terlebih dahulu.")
     else:
         anak_pilih_byr = st.selectbox(
             "Nama Anak (Database Daftar Diri)",
-            options=daftar_nama_keu,
+            options=daftar_nama_tagihan,
             key="pilih_anak_bayar"
         )
         info_anak_byr = db_daftar_diri.get(anak_pilih_byr, {})
@@ -976,36 +1009,206 @@ if "logged_in" not in st.session_state:
     st.session_state.logged_in = False
 if "user_role" not in st.session_state:
     st.session_state.user_role = None
+if "pendaftaran_sukses" not in st.session_state:
+    st.session_state.pendaftaran_sukses = None
 
-# Halaman Log in pertama sebelum masuk ke dashboard utama
+# Menu awal sebelum masuk ke dashboard utama: Log in & Daftar Menjadi Siswa Pratama Course
 if not st.session_state.logged_in:
-    _, col_login, _ = st.columns([1, 1.35, 1])
-    with col_login:
+    _, col_awal, _ = st.columns([0.55, 1.9, 0.55])
+    with col_awal:
         with st.container(border=True):
             if os.path.exists(LOGO_PATH):
-                st.image(LOGO_PATH, width=140)
-            st.title("Log in — Pratama Course")
-            st.caption("Pilih peran dan masukkan password untuk masuk ke dashboard.")
+                st.image(LOGO_PATH, width=130)
+            st.title("Pratama Course")
+            st.caption("Silakan **Log in** atau **Daftar Menjadi Siswa Pratama Course**.")
 
-            role_pilih = st.selectbox(
-                "Pilih Peran",
-                options=["Siswa", "Tutor", "Administrator"],
-                key="login_role_select"
-            )
-            password_input = st.text_input(
-                "Password",
-                type="password",
-                placeholder="Masukkan password...",
-                key="login_password_input"
-            )
+            tab_login, tab_daftar = st.tabs([
+                "Log in",
+                "Daftar Menjadi Siswa Pratama Course"
+            ])
 
-            if st.button("Masuk", type="primary", width="stretch"):
-                if password_input == PASSWORD_ROLE.get(role_pilih):
-                    st.session_state.logged_in = True
-                    st.session_state.user_role = role_pilih
-                    st.rerun()
-                else:
-                    st.error("Password salah untuk peran yang dipilih.")
+            with tab_login:
+                st.subheader("Log in")
+                role_pilih = st.selectbox(
+                    "Pilih Peran",
+                    options=["Siswa", "Tutor", "Administrator"],
+                    key="login_role_select"
+                )
+                password_input = st.text_input(
+                    "Password",
+                    type="password",
+                    placeholder="Masukkan password...",
+                    key="login_password_input"
+                )
+
+                if st.button("Masuk", type="primary", width="stretch", key="btn_masuk_login"):
+                    if password_input == PASSWORD_ROLE.get(role_pilih):
+                        st.session_state.logged_in = True
+                        st.session_state.user_role = role_pilih
+                        st.rerun()
+                    else:
+                        st.error("Password salah untuk peran yang dipilih.")
+
+            with tab_daftar:
+                st.subheader("Daftar Menjadi Siswa Pratama Course")
+                cfg_awal = muat_cfg_keuangan()
+                st.caption(
+                    f"Rekening Pembayaran & Administrasi: **{cfg_awal['bank']} {cfg_awal['no_rekening']} "
+                    f"a.n. {cfg_awal['atas_nama']}**"
+                )
+
+                now_wib_awal = waktu_wib_sekarang()
+
+                with st.form("form_daftar_siswa_baru", clear_on_submit=False):
+                    nama_lengkap_baru = st.text_input("Nama Lengkap", placeholder="Contoh: Ahmad Pratama")
+
+                    c_kls, c_prg = st.columns(2)
+                    with c_kls:
+                        kelas_baru = st.selectbox("Kelas", options=KELAS_PENDAFTARAN_OPSI, index=0)
+                    with c_prg:
+                        program_baru = st.selectbox("Program Belajar", options=PROGRAM_BELAJAR_OPSI, index=0)
+
+                    c_ortu, c_wa = st.columns(2)
+                    with c_ortu:
+                        nama_ortu_baru = st.text_input("Nama Orang Tua", placeholder="Contoh: Budi Santoso")
+                    with c_wa:
+                        no_wa_baru = st.text_input(
+                            "Nomor Whatsapp",
+                            placeholder="Contoh: 081234567890 (terhubung langsung ke database keuangan)"
+                        )
+
+                    c_tgl, c_almt = st.columns([0.85, 1.15])
+                    with c_tgl:
+                        tanggal_masuk_baru = st.date_input("Tanggal Masuk", value=now_wib_awal.date())
+                    with c_almt:
+                        alamat_baru = st.text_input("Alamat", placeholder="Masukkan alamat lengkap...")
+
+                    bukti_adm_baru = st.file_uploader(
+                        "Bukti Pembayaran dan Administrasi",
+                        type=["jpg", "jpeg", "png", "webp", "pdf"],
+                        key="uploader_bukti_daftar_siswa"
+                    )
+
+                    submit_daftar = st.form_submit_button(
+                        "Kirim Pendaftaran Siswa",
+                        type="primary",
+                        width="stretch"
+                    )
+
+                if submit_daftar:
+                    nama_bersih = " ".join(str(nama_lengkap_baru or "").strip().split())
+                    ortu_bersih = " ".join(str(nama_ortu_baru or "").strip().split())
+                    wa_bersih = format_wa_internasional(no_wa_baru)
+                    alamat_bersih = " ".join(str(alamat_baru or "").strip().split())
+
+                    if not nama_bersih:
+                        st.error("Nama Lengkap wajib diisi.")
+                    elif not ortu_bersih:
+                        st.error("Nama Orang Tua wajib diisi.")
+                    elif len(wa_bersih) < 10:
+                        st.error("Nomor Whatsapp wajib diisi dengan nomor yang valid.")
+                    elif not alamat_bersih:
+                        st.error("Alamat wajib diisi.")
+                    elif bukti_adm_baru is None:
+                        st.error("Bukti Pembayaran dan Administrasi wajib diunggah.")
+                    else:
+                        stamp_reg = now_wib_awal.strftime("%Y%m%d_%H%M%S")
+                        nama_aman = "".join(
+                            c if c.isalnum() or c in (" ", "_", "-") else "_" for c in nama_bersih
+                        ).strip().replace(" ", "_")
+
+                        ext_bukti = os.path.splitext(bukti_adm_baru.name)[1].lower()
+                        if ext_bukti not in (".jpg", ".jpeg", ".png", ".webp", ".pdf"):
+                            ext_bukti = ".jpg"
+                        nama_file_bukti = f"bukti_adm_{nama_aman}_{stamp_reg}{ext_bukti}"
+                        path_file_bukti = os.path.join(BUKTI_BAYAR_DIR, nama_file_bukti)
+                        with open(path_file_bukti, "wb") as f:
+                            f.write(bukti_adm_baru.getvalue())
+
+                        # 1. Sambungkan langsung ke database nomor WA keuangan
+                        kontak_db = muat_kontak_ortu()
+                        kontak_db[nama_bersih] = {
+                            "nama_anak": nama_bersih,
+                            "nama_orang_tua": ortu_bersih,
+                            "kelas": kelas_baru,
+                            "program_belajar": program_baru,
+                            "jenis_kelas": "Reguler",
+                            "no_wa": wa_bersih
+                        }
+                        simpan_kontak_ortu(kontak_db)
+
+                        # 2. Masukkan ke database Daftar Diri agar langsung muncul di pilihan Keuangan
+                        db_dd_reg = muat_db_daftar_diri()
+                        if nama_bersih not in db_dd_reg:
+                            db_dd_reg[nama_bersih] = {
+                                "nama": nama_bersih,
+                                "jenis_kelas": "Reguler",
+                                "foto_path": ""
+                            }
+                            simpan_db_daftar_diri(db_dd_reg)
+
+                        # 3. Catat Bukti Pembayaran dan Administrasi ke rekap keuangan
+                        df_keu_reg = muat_df_keuangan_aman()
+                        tgl_masuk_str = tanggal_masuk_baru.strftime("%Y-%m-%d")
+                        baris_keu_reg = pd.DataFrame([{
+                            "Nama Anak": nama_bersih,
+                            "Bukti Pembayaran": nama_file_bukti,
+                            "Tanggal": tgl_masuk_str,
+                            "Jenis Kelas": f"{kelas_baru} - {program_baru}",
+                            "No WA Orang Tua": wa_bersih,
+                            "Nominal (Rp)": format_rupiah(int(cfg_awal.get("tarif_reguler", 100000))),
+                            "Catatan": f"Pendaftaran & Administrasi | Ortu: {ortu_bersih} | Alamat: {alamat_bersih}"
+                        }])
+                        df_keu_reg = pd.concat([df_keu_reg, baris_keu_reg], ignore_index=True)
+                        df_keu_reg = bersihkan_df_keuangan(df_keu_reg)
+                        df_keu_reg.to_csv(KEUANGAN_CSV_PATH, index=False)
+
+                        # 4. Simpan arsip pendaftaran siswa baru
+                        kode_akses_siswa = PASSWORD_ROLE["Siswa"]
+                        riwayat_daftar = muat_pendaftaran_siswa()
+                        riwayat_daftar.append({
+                            "nama_lengkap": nama_bersih,
+                            "kelas": kelas_baru,
+                            "program_belajar": program_baru,
+                            "nama_orang_tua": ortu_bersih,
+                            "no_wa": wa_bersih,
+                            "tanggal_masuk": tgl_masuk_str,
+                            "alamat": alamat_bersih,
+                            "bukti_pembayaran": nama_file_bukti,
+                            "kode_akses_siswa": kode_akses_siswa,
+                            "waktu_daftar_wib": now_wib_awal.strftime("%Y-%m-%d %H:%M:%S")
+                        })
+                        simpan_pendaftaran_siswa(riwayat_daftar)
+
+                        st.session_state.pendaftaran_sukses = {
+                            "nama_lengkap": nama_bersih,
+                            "kelas": kelas_baru,
+                            "program_belajar": program_baru,
+                            "nama_orang_tua": ortu_bersih,
+                            "no_wa": wa_bersih,
+                            "tanggal_masuk": tgl_masuk_str,
+                            "alamat": alamat_bersih,
+                            "bukti_pembayaran": nama_file_bukti,
+                            "kode_akses_siswa": kode_akses_siswa
+                        }
+                        st.rerun()
+
+                if st.session_state.pendaftaran_sukses:
+                    info_sukses = st.session_state.pendaftaran_sukses
+                    st.success(
+                        f"Selamat bergabung, **{info_sukses['nama_lengkap']}**, di **Pratama Course**!"
+                    )
+                    with st.container(border=True):
+                        st.markdown("### Selamat Bergabung di Pratama Course")
+                        st.write(f"**Nama Lengkap:** {info_sukses['nama_lengkap']}")
+                        st.write(f"**Kelas:** {info_sukses['kelas']} | **Program Belajar:** {info_sukses['program_belajar']}")
+                        st.write(f"**Nama Orang Tua:** {info_sukses['nama_orang_tua']} | **Nomor WhatsApp:** `{info_sukses['no_wa']}`")
+                        st.write(f"**Tanggal Masuk:** {info_sukses['tanggal_masuk']} | **Alamat:** {info_sukses['alamat']}")
+                        st.write(f"**Bukti Pembayaran & Administrasi:** `{info_sukses['bukti_pembayaran']}`")
+                        st.info(
+                            f"Kode Akses Login sebagai **Siswa**: **`{info_sukses['kode_akses_siswa']}`**\n\n"
+                            "Gunakan peran **Siswa** dan kode akses di atas pada tab **Log in** untuk masuk ke dashboard."
+                        )
     st.stop()
 
 # Dashboard Utama setelah Log in berhasil
@@ -1063,23 +1266,15 @@ else:
     df_rekap = pd.DataFrame(columns=KOLOM_REKAP)
     df_rekap.to_csv(CSV_PATH, index=False)
 
-if os.path.exists(KEUANGAN_CSV_PATH):
-    try:
-        df_keu_raw = pd.read_csv(KEUANGAN_CSV_PATH, dtype=str)
-        df_keuangan = bersihkan_df_keuangan(df_keu_raw)
-    except Exception:
-        df_keuangan = pd.DataFrame(columns=KOLOM_KEUANGAN_SIMPAN)
-else:
-    df_keuangan = pd.DataFrame(columns=KOLOM_KEUANGAN_SIMPAN)
-    df_keuangan.to_csv(KEUANGAN_CSV_PATH, index=False)
+df_keuangan = muat_df_keuangan_aman()
 
 if menu_aktif == "Daftar Diri":
     st.title("Daftar Diri — Scan Wajah Database")
-    st.caption("Nama dan Jenis Kelas yang didaftarkan di sini tersimpan ke database Daftar Diri dan dipakai pada menu Keuangan.")
+    st.caption("Jenis kelas 'Tutor' ditandai sebagai tenaga pengajar dan otomatis tidak masuk ke penagihan.")
 
     col_d1, col_d2 = st.columns([1.05, 1.25], gap="large")
     with col_d1:
-        nama_daftar = st.text_input("Nama Siswa")
+        nama_daftar = st.text_input("Nama Siswa / Tutor")
         jenis_kelas_daftar = st.selectbox("Jenis Kelas", options=JENIS_KELAS_OPSI, index=0)
         foto_daftar = st.camera_input("Scan Wajah", key="cam_daftar_diri")
 
@@ -1128,7 +1323,7 @@ if menu_aktif == "Daftar Diri":
                 ).strip()
 
                 if not nama_aman:
-                    st.error("Isi nama siswa terlebih dahulu.")
+                    st.error("Isi nama terlebih dahulu.")
                 else:
                     diganti = hapus_database_nama_sama(FOTO_DB_DIR, nama_aman)
                     folder_siswa = os.path.join(FOTO_DB_DIR, nama_aman)
@@ -1193,7 +1388,16 @@ elif menu_aktif == "Keuangan":
     now_wib = waktu_wib_sekarang()
     cfg_keu = muat_cfg_keuangan()
     db_daftar_diri = muat_db_daftar_diri()
-    daftar_nama_keu = sorted(list(db_daftar_diri.keys()))
+
+    daftar_nama_keu = [
+        n for n in sorted(list(db_daftar_diri.keys()))
+        if db_daftar_diri[n].get("jenis_kelas", "Reguler") != "Tutor"
+    ]
+    daftar_nama_tutor = [
+        n for n in sorted(list(db_daftar_diri.keys()))
+        if db_daftar_diri[n].get("jenis_kelas", "Reguler") == "Tutor"
+    ]
+
     kontak_ortu = muat_kontak_ortu()
     kontak_by_key = {normalisasi_nama_kunci(k): v for k, v in kontak_ortu.items()}
 
@@ -1212,7 +1416,7 @@ elif menu_aktif == "Keuangan":
         st.divider()
         df_keuangan = render_bagian_bukti_pembayaran(
             df_keuangan=df_keuangan,
-            daftar_nama_keu=daftar_nama_keu,
+            daftar_nama_tagihan=daftar_nama_keu,
             db_daftar_diri=db_daftar_diri,
             kontak_by_key=kontak_by_key,
             cfg_keu=cfg_keu,
@@ -1222,7 +1426,7 @@ elif menu_aktif == "Keuangan":
 
     else:
         st.title("Keuangan — Pembayaran & Daftar Tagihan Orang Tua")
-        st.caption("Mengacu pada database Daftar Diri. Tarif: Reguler Rp. 100.000 | Private Rp. 150.000 | Door to door Rp. 300.000 - 600.000.")
+        st.caption("Jenis kelas 'Tutor' (tenaga pengajar) otomatis dikecualikan dari penagihan.")
 
         with st.container(border=True):
             st.subheader("Rekening Tujuan Pembayaran")
@@ -1231,10 +1435,15 @@ elif menu_aktif == "Keuangan":
             rk2.metric("Nomor Rekening", cfg_keu["no_rekening"])
             rk3.metric("Atas Nama", cfg_keu["atas_nama"])
 
+        if daftar_nama_tutor:
+            st.info(
+                f"Tenaga Pengajar (Tutor — tidak masuk penagihan): **{', '.join(daftar_nama_tutor)}**"
+            )
+
         st.divider()
 
         if not daftar_nama_keu:
-            st.warning("Belum ada nama anak di database **Daftar Diri**. Silakan daftarkan di menu **Daftar Diri** terlebih dahulu.")
+            st.warning("Belum ada nama siswa (non-Tutor) di database **Daftar Diri** untuk ditagih.")
         else:
             col_kiri, col_kanan = st.columns([1.05, 1.25], gap="large")
 
@@ -1371,8 +1580,10 @@ elif menu_aktif == "Keuangan":
         elif hari_ini == 29:
             st.warning("Hari ini **Tanggal 29** — Jadwal pesan pengingat terakhir untuk yang belum bayar.")
 
-        if not anak_belum_bayar:
-            st.success("Semua anak pada database Daftar Diri sudah terdata membayar berdasarkan Bukti Pembayaran.")
+        if not daftar_nama_keu:
+            st.info("Belum ada siswa yang masuk penagihan.")
+        elif not anak_belum_bayar:
+            st.success("Semua siswa pada database Daftar Diri sudah terdata membayar berdasarkan Bukti Pembayaran.")
         else:
             jenis_pesan_pilih = st.radio(
                 "Jenis Pesan Tagihan",
@@ -1472,29 +1683,32 @@ elif menu_aktif == "Keuangan":
 
         st.divider()
 
-        col_hk, col_dl_ex, col_dl_pdf = st.columns([2.2, 1, 1])
-        with col_hk:
-            st.subheader("Rekap Bukti Pembayaran (Excel & PDF)")
-        with col_dl_ex:
-            excel_keu_bytes = buat_excel_keuangan(df_keuangan)
-            st.download_button(
-                label="Download Excel (.xlsx)",
-                data=excel_keu_bytes,
-                file_name=f"Keuangan_Pratama_Course_{now_wib.strftime('%Y-%m-%d')}.xlsx",
-                mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-                type="secondary",
-                width="stretch"
-            )
-        with col_dl_pdf:
-            pdf_keu_bytes = buat_pdf_keuangan(df_keuangan, cfg_keu)
-            st.download_button(
-                label="Download PDF (.pdf)",
-                data=pdf_keu_bytes,
-                file_name=f"Keuangan_Pratama_Course_{now_wib.strftime('%Y-%m-%d')}.pdf",
-                mime="application/pdf",
-                type="primary",
-                width="stretch"
-            )
+        if role_aktif == "Administrator":
+            col_hk, col_dl_ex, col_dl_pdf = st.columns([2.2, 1, 1])
+            with col_hk:
+                st.subheader("Rekap Bukti Pembayaran (Excel & PDF)")
+            with col_dl_ex:
+                excel_keu_bytes = buat_excel_keuangan(df_keuangan)
+                st.download_button(
+                    label="Download Excel (.xlsx)",
+                    data=excel_keu_bytes,
+                    file_name=f"Keuangan_Pratama_Course_{now_wib.strftime('%Y-%m-%d')}.xlsx",
+                    mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                    type="secondary",
+                    width="stretch"
+                )
+            with col_dl_pdf:
+                pdf_keu_bytes = buat_pdf_keuangan(df_keuangan, cfg_keu)
+                st.download_button(
+                    label="Download PDF (.pdf)",
+                    data=pdf_keu_bytes,
+                    file_name=f"Keuangan_Pratama_Course_{now_wib.strftime('%Y-%m-%d')}.pdf",
+                    mime="application/pdf",
+                    type="primary",
+                    width="stretch"
+                )
+        else:
+            st.subheader("Rekap Bukti Pembayaran")
 
         if df_keuangan.empty:
             st.info("Belum ada data bukti pembayaran.")
@@ -1611,20 +1825,23 @@ elif menu_aktif == "Presensi":
 
     st.divider()
 
-    col_judul, col_dl = st.columns([3, 1])
-    with col_judul:
+    if role_aktif != "Siswa":
+        col_judul, col_dl = st.columns([3, 1])
+        with col_judul:
+            st.subheader("Rekap Kehadiran (Dikelompokkan Per Tanggal)")
+        with col_dl:
+            pdf_data = buat_file_pdf_per_jenis_kelas(df_rekap)
+            tgl_unduh = waktu_wib_sekarang().strftime("%Y-%m-%d")
+            st.download_button(
+                label="Download PDF (.pdf)",
+                data=pdf_data,
+                file_name=f"Presensi_Pratama_Course_{tgl_unduh}.pdf",
+                mime="application/pdf",
+                type="primary",
+                width="stretch"
+            )
+    else:
         st.subheader("Rekap Kehadiran (Dikelompokkan Per Tanggal)")
-    with col_dl:
-        pdf_data = buat_file_pdf_per_jenis_kelas(df_rekap)
-        tgl_unduh = waktu_wib_sekarang().strftime("%Y-%m-%d")
-        st.download_button(
-            label="Download PDF (.pdf)",
-            data=pdf_data,
-            file_name=f"Presensi_Pratama_Course_{tgl_unduh}.pdf",
-            mime="application/pdf",
-            type="primary",
-            width="stretch"
-        )
 
     if df_rekap.empty:
         st.info("Belum ada data rekap kehadiran.")
