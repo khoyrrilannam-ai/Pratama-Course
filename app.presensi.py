@@ -386,7 +386,6 @@ def hapus_database_nama_sama(folder_db: str, nama_target: str) -> bool:
                 except OSError:
                     pass
 
-    # Hapus juga foto & entri lama di database Daftar Diri jika nama sama
     for f_dd in os.listdir(DAFTAR_DIRI_FOTO_DIR):
         p_dd = os.path.join(DAFTAR_DIRI_FOTO_DIR, f_dd)
         if os.path.isfile(p_dd) and normalisasi_nama_kunci(ekstrak_nama_dari_item(f_dd)) == kunci_target:
@@ -1134,12 +1133,19 @@ elif menu_aktif == "Keuangan":
             horizontal=True
         )
 
+        kumpulan_pesan = []
+        jumlah_siap_wa = 0
+
         for nama_anak in daftar_nama_keu:
             kls_a = db_daftar_diri.get(nama_anak, {}).get("jenis_kelas", "Reguler")
             _, desk_a = info_tagihan_kelas(kls_a, cfg_keu)
             no_wa_a = kontak_by_key.get(normalisasi_nama_kunci(nama_anak), {}).get("no_wa", "")
             pesan_jadi = susun_pesan_wa(jenis_pesan_pilih, nama_anak, kls_a, desk_a, cfg_keu, now_wib)
             link_wa_a = buat_link_wa(no_wa_a, pesan_jadi)
+
+            if no_wa_a:
+                jumlah_siap_wa += 1
+            kumpulan_pesan.append(f"--- {nama_anak} (WA: {no_wa_a or 'Belum diisi'}) ---\n{pesan_jadi}")
 
             with st.container(border=True):
                 c1_w, c2_w = st.columns([2.4, 1])
@@ -1152,6 +1158,15 @@ elif menu_aktif == "Keuangan":
                         st.link_button("Buka WhatsApp", url=link_wa_a, type="primary", width="stretch")
                     else:
                         st.button("WA Belum Diisi", disabled=True, key=f"no_wa_btn_{normalisasi_nama_kunci(nama_anak)}", width="stretch")
+
+        st.caption(f"Total anak di Daftar Diri: **{len(daftar_nama_keu)}** • Nomor WA siap dikirim: **{jumlah_siap_wa}**")
+        with st.expander("Salin Semua Pesan Sekaligus (Untuk Semua Anak)", expanded=False):
+            st.text_area(
+                "Semua Pesan Siap Salin",
+                value="\n\n".join(kumpulan_pesan),
+                height=220,
+                key="semua_pesan_wa_area"
+            )
 
     st.divider()
 
