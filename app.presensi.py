@@ -11,6 +11,7 @@ import cv2
 import numpy as np
 import pandas as pd
 import streamlit as st
+import streamlit.components.v1 as components
 from fpdf import FPDF
 from openpyxl.drawing.image import Image as XLImage
 from PIL import Image
@@ -37,6 +38,137 @@ KONTAK_ORTU_PATH = os.path.join(LOG_DIR, "kontak_ortu.json")
 KEUANGAN_CFG_PATH = os.path.join(LOG_DIR, "keuangan_config.json")
 BUKTI_BAYAR_DIR = os.path.join(LOG_DIR, "bukti_pembayaran")
 KEUANGAN_CSV_PATH = os.path.join(LOG_DIR, "rekap_keuangan.csv")
+
+OPSI_AREA_TUTOR = [
+    "Presensi Area Pratama Course",
+    "Lainya (area 2)",
+]
+
+# Mapping pilihan area presensi Tutor ke poligon 4 titik [(lat, lon), ...]
+AREA_KOORDINAT_TUTOR_MAP = {
+    "Presensi Area Pratama Course": [
+        (-4.900093, 105.230321),
+        (-4.900084, 105.230716),
+        (-4.900598, 105.230660),
+        (-4.900598, 105.230326),
+    ],
+    "Lainya (area 2)": [
+        (-4.763557, 105.221582),
+        (-4.763870, 105.221837),
+        (-4.763565, 105.222505),
+        (-4.763286, 105.222231),
+    ],
+}
+
+
+def titik_di_dalam_poligon(lat: float, lon: float, polygon: list) -> bool:
+    """Mengecek apakah koordinat (lat, lon) berada di dalam atau tepat di sisi poligon."""
+    if lat is None or lon is None or not polygon or len(polygon) < 3:
+        return False
+
+    x = float(lon)
+    y = float(lat)
+    inside = False
+    n = len(polygon)
+
+    for i in range(n):
+        lat1, lon1 = polygon[i]
+        lat2, lon2 = polygon[(i + 1) % n]
+        x1, y1 = float(lon1), float(lat1)
+        x2, y2 = float(lon2), float(lat2)
+
+        cross = (x - x1) * (y2 - y1) - (y - y1) * (x2 - x1)
+        if abs(cross) < 1e-12:
+            dot = (x - x1) * (x2 - x1) + (y - y1) * (y2 - y1)
+            sq_len = (x2 - x1) ** 2 + (y2 - y1) ** 2
+            if 0.0 <= dot <= sq_len:
+                return True
+
+        cond_y = (y1 > y) != (y2 > y)
+        if cond_y:
+            x_intersect = x1 + ((y - y1) * (x2 - x1)) / ((y2 - y1) + 1e-18)
+            if x < x_intersect:
+                inside = not inside
+
+    return inside
+
+
+def cek_area_tutor(lat: float, lon: float, pilihan_area: str = "Presensi Area Pratama Course") -> bool:
+    """Mengecek apakah koordinat (lat, lon) berada di dalam area Tutor yang dipilih."""
+    if lat is None or lon is None:
+        return False
+    poly = AREA_KOORDINAT_TUTOR_MAP.get(pilihan_area)
+    if not poly:
+        return False
+    return titik_di_dalam_poligon(lat, lon, poly)
+
+
+def render_komponen_gps_tutor():
+    """Menampilkan widget pembacaan lokasi GPS browser via JavaScript."""
+    html_gps = """
+    <div style="font-family: sans-serif; padding: 8px 10px; border: 1px solid #d0d7de; border-radius: 8px; background: #f8fafc;">
+        <div style="display: flex; align-items: center; gap: 10px; flex-wrap: wrap;">
+            <button id="btnAmbilGps" type="button" onclick="ambilLokasiGps()"
+                style="background-color: #1d4ed8; color: white; border: none; padding: 7px 14px; border-radius: 6px; cursor: pointer; font-weight: 600;">
+                Ambil / Perbarui Lokasi GPS
+            </button>
+            <span id="statusGps" style="font-size: 13px; color: #334155;">Klik tombol untuk mendeteksi koordinat perangkat...</span>
+        </div>
+        <div id="detailGps" style="font-size: 12px; color: #0f172a; margin-top: 6px;"></div>
+    </div>
+    <script>
+    function kirimKeStreamlit(lat, lon, acc, pesan) {
+        const params = new URLSearchParams(window.parent.location.search);
+        if (lat !== null && lon !== null) {
+            params.set("gps_lat", Number(lat).toFixed(6));
+            params.set("gps_lon", Number(lon).toFixed(6));
+            params.set("gps_acc", acc ? Number(acc).toFixed(1) : "0");
+            params.set("gps_ts", Date.now().toString());
+            const newUrl = window.parent.location.pathname + "?" + params.toString();
+            window.parent.history.replaceState({}, "", newUrl);
+            window.parent.dispatchEvent(new PopStateEvent("popstate"));
+        }
+        const statusEl = document.getElementById("statusGps");
+        const detailEl = document.getElementById("detailGps");
+        if (statusEl) statusEl.innerText = pesan;
+        if (detailEl && lat !== null && lon !== null) {
+            detailEl.innerText = "Koordinat terdeteksi: " + Number(lat).toFixed(6) + ", " + Number(lon).toFixed(6) + (acc ? " (±" + Number(acc).toFixed(1) + "m)" : "");
+        }
+    }
+
+    function ambilLokasiGps() {
+        const statusEl = document.getElementById("statusGps");
+        if (!navigator.geolocation) {
+            if (statusEl) statusEl.innerText = "Browser tidak mendukung Geolocation.";
+            return;
+        }
+        if (statusEl) statusEl.innerText = "Mengambil lokasi GPS...";
+        navigator.geolocation.getCurrentPosition(
+            function(pos) {
+                kirimKeStreamlit(
+                    pos.coords.latitude,
+                    pos.coords.longitude,
+                    pos.coords.accuracy,
+                    "Lokasi GPS berhasil diperbarui."
+                );
+            },
+            function(err) {
+                let msg = "Gagal mengambil lokasi GPS (" + err.message + ").";
+                if (err.code === 1) msg = "Izin lokasi ditolak di browser. Aktifkan izin Location untuk situs ini.";
+                if (err.code === 2) msg = "Sinyal GPS/lokasi tidak tersedia.";
+                if (err.code === 3) msg = "Waktu pengambilan lokasi habis. Coba lagi.";
+                if (statusEl) statusEl.innerText = msg;
+            },
+            { enableHighAccuracy: true, timeout: 12000, maximumAge: 0 }
+        );
+    }
+
+    window.addEventListener("load", function() {
+        setTimeout(ambilLokasiGps, 300);
+    });
+    </script>
+    """
+    components.html(html_gps, height=82)
 
 
 def cari_file_aset(nama_tanpa_ext: str, ekstensi_prioritas: tuple) -> str:
@@ -832,7 +964,6 @@ def teks_aman_pdf(teks: str) -> str:
 
 
 def siapkan_gambar_ttd_bersih(path_ttd: str, tmp_dir: str):
-    """Memotong margin kosong putih berlebih pada gambar tanda tangan agar proporsional di PDF."""
     if not path_ttd or not os.path.exists(path_ttd):
         return None
     try:
@@ -856,7 +987,6 @@ def siapkan_gambar_ttd_bersih(path_ttd: str, tmp_dir: str):
             x1 = min(pil_img.width, int(x1) + pad)
             pil_img = pil_img.crop((x0, y0, x1, y1))
 
-        # Tempelkan di atas kanvas putih solid agar tidak ada masalah transparansi di FPDF
         kanvas = Image.new("RGB", pil_img.size, (255, 255, 255))
         if pil_img.mode == "RGBA":
             kanvas.paste(pil_img, mask=pil_img.split()[3])
@@ -885,7 +1015,6 @@ class ERaportPDF(FPDF):
         self.set_draw_color(20, 52, 108)
         self.rect(self.l_margin, top_y, w_eff, box_h, style="F")
 
-        # Garis aksen emas di bawah header
         self.set_fill_color(218, 165, 32)
         self.rect(self.l_margin, top_y + box_h, w_eff, 1.5, style="F")
 
@@ -984,7 +1113,6 @@ def buat_file_pdf_per_jenis_kelas(df: pd.DataFrame) -> bytes:
 
 
 def buat_pdf_keuangan(df_keu: pd.DataFrame, cfg: dict) -> bytes:
-    """Membuat PDF keuangan berisi Nama Anak, Bukti Pembayaran, dan Tanggal."""
     df_aman = bersihkan_df_keuangan(df_keu)
     pdf = FPDF(orientation="P", unit="mm", format="A4")
     pdf.set_auto_page_break(auto=True, margin=12)
@@ -1054,7 +1182,6 @@ def buat_pdf_keuangan(df_keu: pd.DataFrame, cfg: dict) -> bytes:
 
 
 def buat_excel_keuangan(df_keu: pd.DataFrame) -> bytes:
-    """Membuat file Excel (.xlsx) keuangan berisi Nama Anak, Bukti Pembayaran, dan Tanggal."""
     df_aman = bersihkan_df_keuangan(df_keu)
     output = io.BytesIO()
 
@@ -1088,7 +1215,6 @@ def buat_excel_keuangan(df_keu: pd.DataFrame) -> bytes:
 
 
 def buat_pdf_e_raport(raport: dict) -> bytes:
-    """Membuat PDF E-Raport Pratama Course dengan logo, desain menarik, dan blok tanda tangan."""
     with tempfile.TemporaryDirectory() as tmp_dir:
         ttd_bersih = siapkan_gambar_ttd_bersih(TTD_PATH, tmp_dir)
 
@@ -1125,7 +1251,6 @@ def buat_pdf_e_raport(raport: dict) -> bytes:
             pdf.multi_cell(w_eff, 5.0, bersih)
             pdf.ln(1.8)
 
-        # Bagian A - IDENTITAS
         banner_bagian("Bagian A - IDENTITAS")
         identitas_rows = [
             ("Nama Lengkap", raport.get("nama_lengkap", "-")),
@@ -1151,7 +1276,6 @@ def buat_pdf_e_raport(raport: dict) -> bytes:
             pdf.ln(6.8)
         pdf.ln(2)
 
-        # Bagian B - LAPORAN UTAMA
         banner_bagian("Bagian B - LAPORAN UTAMA")
         baris_label_nilai("Kehadiran Bulan Ini", raport.get("kehadiran_bulan_ini", "-"))
 
@@ -1164,14 +1288,12 @@ def buat_pdf_e_raport(raport: dict) -> bytes:
         baris_label_nilai("Materi yang masih perlu bimbingan", teks_bimbingan)
         baris_label_nilai("Sikap dan Perilaku", raport.get("sikap_perilaku", "-"))
 
-        # Bagian C - BAKAT/POTENSI & PESAN
         banner_bagian("Bagian C - BAKAT/POTENSI & PESAN")
         baris_label_nilai("Pemahaman karakter anak", raport.get("pemahaman_karakter", "-"))
         baris_label_nilai("Bakat/Potensi yang terlihat", raport.get("bakat_potensi", "-"))
         baris_label_nilai("Catatan Kendala Anak", raport.get("catatan_kendala", "-"))
         baris_label_nilai("Saran untuk Orang Tua", raport.get("saran_orang_tua", "-"))
 
-        # Bagian D - PENILAIAN NUMERIK
         banner_bagian("Bagian D - PENILAIAN NUMERIK")
         pdf.set_x(pdf.l_margin)
         pdf.set_font("Helvetica", "I", 8.3)
@@ -1225,12 +1347,10 @@ def buat_pdf_e_raport(raport: dict) -> bytes:
         pdf.cell(w_eff, 8.0, predikat_teks, border=1, align="L", fill=True)
         pdf.ln(11)
 
-        # Blok Tanda Tangan
         tgl_ttd_indo = format_tanggal_indonesia(raport.get("tanggal", ""))
         w_ttd_box = 86.0
         x_ttd = pdf.l_margin + w_eff - w_ttd_box
 
-        # Pastikan tinggi blok tanda tangan (sekitar 42 mm) muat di halaman
         if pdf.get_y() + 42.0 > (pdf.h - pdf.b_margin):
             pdf.add_page()
 
@@ -1300,7 +1420,6 @@ def render_bagian_bukti_pembayaran(
     now_wib: datetime,
     allow_delete: bool = True
 ) -> pd.DataFrame:
-    """Komponen Bukti Pembayaran Orang Tua + Rekap Bukti Pembayaran (khusus jenis kelas penagihan, bukan Tutor)."""
     st.subheader("Bukti Pembayaran Orang Tua")
 
     if not daftar_nama_tagihan:
@@ -1426,8 +1545,25 @@ if "pendaftaran_sukses" not in st.session_state:
     st.session_state.pendaftaran_sukses = None
 if "buka_popup_daftar" not in st.session_state:
     st.session_state.buka_popup_daftar = False
+if "gps_lat" not in st.session_state:
+    st.session_state.gps_lat = None
+if "gps_lon" not in st.session_state:
+    st.session_state.gps_lon = None
+if "gps_acc" not in st.session_state:
+    st.session_state.gps_acc = None
+if "area_tutor_pilihan" not in st.session_state:
+    st.session_state.area_tutor_pilihan = OPSI_AREA_TUTOR[0]
 
-# Menu awal sebelum masuk ke dashboard utama: Log in & Daftar Menjadi Siswa Pratama Course
+q_params = st.query_params
+if "gps_lat" in q_params and "gps_lon" in q_params:
+    try:
+        st.session_state.gps_lat = float(q_params["gps_lat"])
+        st.session_state.gps_lon = float(q_params["gps_lon"])
+        if "gps_acc" in q_params:
+            st.session_state.gps_acc = float(q_params["gps_acc"])
+    except (ValueError, TypeError):
+        pass
+
 if not st.session_state.logged_in:
     _, col_awal, _ = st.columns([0.55, 1.9, 0.55])
     with col_awal:
@@ -1621,7 +1757,6 @@ if not st.session_state.logged_in:
 
     st.stop()
 
-# Dashboard Utama setelah Log in berhasil
 role_aktif = st.session_state.user_role
 if role_aktif == "Siswa":
     menu_tersedia = ["Presensi", "Keuangan"]
@@ -1823,7 +1958,6 @@ elif menu_aktif == "E-Raport Pratama Course":
     st.title("E-Raport Pratama Course — REPORT BULANAN")
     st.caption("Penilaian Bulanan Siswa • Khusus akses **Administrator** dan **Tutor**.")
 
-    # Bagian A - IDENTITAS (1 kolom Nama terintegrasi Daftar Diri & Program Belajar terkunci dari Daftar Diri)
     st.subheader("Bagian A - IDENTITAS")
     col_a_kiri, col_a_kanan = st.columns(2)
     with col_a_kiri:
@@ -1872,7 +2006,6 @@ elif menu_aktif == "E-Raport Pratama Course":
 
     st.divider()
 
-    # Bagian B - LAPORAN UTAMA
     st.subheader("Bagian B - LAPORAN UTAMA (Laporan Pembelajaran)")
     _, teks_kehadiran_otomatis = hitung_kehadiran_bulan_ini(
         df_rekap, nama_lengkap_raport, tanggal_raport_date
@@ -1901,7 +2034,6 @@ elif menu_aktif == "E-Raport Pratama Course":
             key="raport_materi_dikuasai"
         )
 
-        # Otomatis dari Materi yang sudah dikuasai: yang sudah dipilih tidak ada lagi di bimbingan
         sisa_bimbingan_otomatis = [
             m for m in MATERI_RAPORT_OPSI if m not in materi_dikuasai_pilih
         ]
@@ -1914,7 +2046,6 @@ elif menu_aktif == "E-Raport Pratama Course":
 
     st.divider()
 
-    # Bagian C - BAKAT/POTENSI & PESAN
     st.subheader("Bagian C - BAKAT/POTENSI & PESAN")
     col_c1, col_c2 = st.columns(2)
     with col_c1:
@@ -1956,7 +2087,6 @@ elif menu_aktif == "E-Raport Pratama Course":
 
     st.divider()
 
-    # Bagian D - PENILAIAN NUMERIK (tanpa Keterangan Predikat Tambahan / Kustom)
     st.subheader("Bagian D - PENILAIAN NUMERIK")
     st.caption("Skala penilaian: **1 = Belum Faham** | **2 = Belum Bisa** | **3 = Bisa** | **4 = Sangat Bisa**")
 
@@ -2483,6 +2613,68 @@ elif menu_aktif == "Presensi":
     st.title("Presensi — Ambil Foto Absen")
     st.caption("Cukup ambil foto absen: Nama, Jenis Kelas, Jam Presensi (WIB), dan Status Kehadiran otomatis menyesuaikan dari database.")
 
+    wajib_cek_lokasi = role_aktif == "Tutor"
+    lat_aktif = st.session_state.gps_lat
+    lon_aktif = st.session_state.gps_lon
+    area_tutor_aktif = st.session_state.area_tutor_pilihan
+    di_dalam_area_tutor = cek_area_tutor(lat_aktif, lon_aktif, area_tutor_aktif)
+
+    if wajib_cek_lokasi:
+        with st.container(border=True):
+            st.subheader("Validasi Koordinat Area Presensi Tutor")
+            area_tutor_aktif = st.radio(
+                "Pilih Area Presensi Tutor",
+                options=OPSI_AREA_TUTOR,
+                index=OPSI_AREA_TUTOR.index(area_tutor_aktif) if area_tutor_aktif in OPSI_AREA_TUTOR else 0,
+                horizontal=True,
+                key="radio_area_presensi_tutor"
+            )
+            st.session_state.area_tutor_pilihan = area_tutor_aktif
+
+            titik_aktif = AREA_KOORDINAT_TUTOR_MAP[area_tutor_aktif]
+            titik_teks = " • ".join(f"({lat_p:.6f}, {lon_p:.6f})" for lat_p, lon_p in titik_aktif)
+            st.caption(f"**Titik Koordinat {area_tutor_aktif}:** {titik_teks}")
+            render_komponen_gps_tutor()
+
+            with st.expander("Input / Koreksi Koordinat Manual (Cadangan bila GPS browser diblokir)", expanded=False):
+                cg1, cg2 = st.columns(2)
+                with cg1:
+                    lat_man = st.number_input(
+                        "Latitude",
+                        value=float(lat_aktif) if lat_aktif is not None else titik_aktif[0][0],
+                        format="%.6f",
+                        step=0.000010,
+                        key="tutor_lat_manual"
+                    )
+                with cg2:
+                    lon_man = st.number_input(
+                        "Longitude",
+                        value=float(lon_aktif) if lon_aktif is not None else titik_aktif[0][1],
+                        format="%.6f",
+                        step=0.000010,
+                        key="tutor_lon_manual"
+                    )
+                if st.button("Gunakan Koordinat Manual Ini", key="btn_pakai_latlon_manual"):
+                    st.session_state.gps_lat = float(lat_man)
+                    st.session_state.gps_lon = float(lon_man)
+                    lat_aktif = float(lat_man)
+                    lon_aktif = float(lon_man)
+                    st.rerun()
+
+            if lat_aktif is not None and lon_aktif is not None:
+                acc_teks = f" (±{st.session_state.gps_acc:.1f} m)" if st.session_state.gps_acc else ""
+                if di_dalam_area_tutor:
+                    st.success(
+                        f"Lokasi **DI DALAM** area **{area_tutor_aktif}**: `{lat_aktif:.6f}, {lon_aktif:.6f}`{acc_teks}"
+                    )
+                else:
+                    st.error(
+                        f"Lokasi **DI LUAR** area **{area_tutor_aktif}**: `{lat_aktif:.6f}, {lon_aktif:.6f}`{acc_teks}. "
+                        "Presensi Tutor tidak dapat dilakukan di luar area yang dipilih."
+                    )
+            else:
+                st.warning("Koordinat lokasi belum terbaca. Izinkan akses lokasi di browser atau klik **Ambil / Perbarui Lokasi GPS**.")
+
     if recognizer is None or not id_to_nama:
         st.warning("Database wajah masih kosong. Silakan buka menu **Daftar Diri** di sidebar terlebih dahulu.")
     else:
@@ -2504,12 +2696,26 @@ elif menu_aktif == "Presensi":
                         img_bgr, recognizer, id_to_nama, nama_to_path, ref_vecs_per_nama, kelas_per_nama
                     )
                     is_cocok = hasil["skor"] >= batas_cocok
+                    is_tutor_record = (role_aktif == "Tutor") or (hasil["jenis_kelas"] == "Tutor")
+
+                    if is_tutor_record and (lat_aktif is None or lon_aktif is None):
+                        lokasi_valid = False
+                        alasan_lokasi = "Koordinat GPS belum tersedia / izin lokasi belum diberikan."
+                    elif is_tutor_record:
+                        lokasi_valid = cek_area_tutor(lat_aktif, lon_aktif, area_tutor_aktif)
+                        alasan_lokasi = (
+                            f"Koordinat ({lat_aktif:.6f}, {lon_aktif:.6f}) berada di luar area '{area_tutor_aktif}'."
+                            if not lokasi_valid else ""
+                        )
+                    else:
+                        lokasi_valid = True
+                        alasan_lokasi = ""
 
                     now_wib = waktu_wib_sekarang()
                     tgl_str = now_wib.strftime("%Y-%m-%d")
                     jam_str = now_wib.strftime("%H:%M:%S")
 
-                    if is_cocok and st.session_state.saved_hash != img_hash:
+                    if is_cocok and lokasi_valid and st.session_state.saved_hash != img_hash:
                         df_rekap = simpan_presensi(
                             df_rekap,
                             hasil["nama"],
@@ -2523,6 +2729,12 @@ elif menu_aktif == "Presensi":
                     st.session_state.last_result = {
                         "hash": img_hash,
                         "cocok": is_cocok,
+                        "lokasi_valid": lokasi_valid,
+                        "area_tutor": area_tutor_aktif if is_tutor_record else None,
+                        "alasan_lokasi": alasan_lokasi,
+                        "is_tutor": is_tutor_record,
+                        "lat": lat_aktif,
+                        "lon": lon_aktif,
                         "nama_terdekat": hasil["nama"],
                         "jenis_kelas": hasil["jenis_kelas"],
                         "skor": hasil["skor"],
@@ -2540,9 +2752,10 @@ elif menu_aktif == "Presensi":
             res = st.session_state.last_result
             if res is None:
                 st.info("Ambil foto absen melalui kamera untuk mencatat kehadiran otomatis.")
-            elif res["cocok"]:
+            elif res["cocok"] and res.get("lokasi_valid", True):
+                info_area = f" [{res['area_tutor']}]" if res.get("area_tutor") else ""
                 st.success(
-                    f"**{res['nama_terdekat']}** — Kelas: **{res['jenis_kelas']}** — "
+                    f"**{res['nama_terdekat']}** — Kelas: **{res['jenis_kelas']}**{info_area} — "
                     f"Status: **Hadir** ({res['tanggal']} {res['jam']} WIB | Kemiripan: {res['skor']}%)"
                 )
                 c1, c2 = st.columns(2)
@@ -2550,6 +2763,12 @@ elif menu_aktif == "Presensi":
                     st.image(res["preview_rgb"], caption="Foto Absen", width="stretch")
                 with c2:
                     st.image(res["foto_db"], caption=f"Database: {res['nama_terdekat']}", width="stretch")
+            elif res["cocok"] and not res.get("lokasi_valid", True):
+                st.error(
+                    f"**Presensi Ditolak (Di Luar Area Koordinat Tutor)** — Wajah cocok dengan **{res['nama_terdekat']}**, "
+                    f"tetapi {res.get('alasan_lokasi', 'koordinat tidak sesuai.')}"
+                )
+                st.image(res["preview_rgb"], caption="Foto Absen (Lokasi Tidak Sesuai)", width=260)
             else:
                 st.warning(
                     f"**Tidak Cocok** — Kemiripan tertinggi ({res['skor']}%) di bawah batas ({batas_cocok}%). "
