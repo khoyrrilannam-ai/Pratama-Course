@@ -228,12 +228,12 @@ def simpan_akun_tutor(akun_dict: dict):
     simpan_json_aman(AKUN_TUTOR_PATH, akun_dict)
 
 
-def verifikasi_login_tutor(username_input: str, password_input: str) -> tuple[bool, str, str]:
-    """Memverifikasi username dan password buatan Tutor."""
-    u_key = normalisasi_nama_kunci(username_input)
+def verifikasi_login_tutor(nama_input: str, password_input: str) -> tuple[bool, str, str]:
+    """Memverifikasi nama lengkap Tutor dan password buatan Tutor."""
+    n_key = normalisasi_nama_kunci(nama_input)
     pw_str = str(password_input or "")
-    if not u_key:
-        return False, "", "Masukkan username Tutor terlebih dahulu."
+    if not n_key:
+        return False, "", "Masukkan Nama Lengkap Tutor terlebih dahulu."
     if not pw_str:
         return False, "", "Masukkan password Tutor terlebih dahulu."
 
@@ -241,16 +241,15 @@ def verifikasi_login_tutor(username_input: str, password_input: str) -> tuple[bo
     for k, rec in akun_db.items():
         if not isinstance(rec, dict):
             continue
-        uname_rec = str(rec.get("username", k)).strip()
-        if normalisasi_nama_kunci(uname_rec) == u_key:
+        nama_rec = str(rec.get("nama_lengkap") or k).strip()
+        if normalisasi_nama_kunci(nama_rec) == n_key:
             salt = str(rec.get("salt", ""))
             expected_hash = str(rec.get("password_hash", ""))
             if salt and expected_hash and hash_password_tutor(pw_str, salt) == expected_hash:
-                nama_tampil = str(rec.get("nama_lengkap") or uname_rec).strip()
-                return True, nama_tampil, "Login Tutor berhasil."
+                return True, nama_rec, "Login Tutor berhasil."
             return False, "", "Password Tutor tidak sesuai."
 
-    return False, "", "Username Tutor belum terdaftar. Buat akun Tutor terlebih dahulu pada tab Buat Akun Tutor."
+    return False, "", "Akun Tutor belum terdaftar. Buat akun Tutor terlebih dahulu pada tab Buat Akun Tutor."
 
 
 def terapkan_tema_holographic():
@@ -2249,11 +2248,11 @@ if not st.session_state.logged_in:
                 )
 
                 if role_pilih == "Tutor":
-                    st.caption("Tutor masuk menggunakan **Username** dan **Password** yang telah dibuat pada tab **Buat Akun Tutor**.")
-                    username_tutor_login = st.text_input(
-                        "Username Tutor",
-                        placeholder="Masukkan username Tutor...",
-                        key="login_tutor_username"
+                    st.caption("Tutor masuk menggunakan **Nama Lengkap Tutor** dan **Password** yang telah dibuat pada tab **Buat Akun Tutor**.")
+                    nama_tutor_login = st.text_input(
+                        "Nama Lengkap Tutor",
+                        placeholder="Masukkan nama lengkap Tutor...",
+                        key="login_tutor_nama"
                     )
                     password_tutor_login = st.text_input(
                         "Password Tutor",
@@ -2262,13 +2261,13 @@ if not st.session_state.logged_in:
                         key="login_tutor_password"
                     )
                     if st.button("Masuk sebagai Tutor", type="primary", width="stretch", key="btn_masuk_tutor"):
-                        ok_tutor, nama_tutor_login, pesan_tutor = verifikasi_login_tutor(
-                            username_tutor_login, password_tutor_login
+                        ok_tutor, nama_tutor_login_res, pesan_tutor = verifikasi_login_tutor(
+                            nama_tutor_login, password_tutor_login
                         )
                         if ok_tutor:
                             st.session_state.logged_in = True
                             st.session_state.user_role = "Tutor"
-                            st.session_state.user_display = nama_tutor_login
+                            st.session_state.user_display = nama_tutor_login_res
                             st.rerun()
                         else:
                             st.error(pesan_tutor)
@@ -2292,8 +2291,8 @@ if not st.session_state.logged_in:
             with tab_buat_tutor:
                 st.subheader("Buat Akun Tutor")
                 st.caption(
-                    "Silakan buat **Username** dan **Password** Anda sendiri (minimal 4 karakter). "
-                    "Setelah tersimpan, gunakan kredensial ini pada tab **Log in** dengan peran **Tutor**."
+                    "Isi **Nama Lengkap Tutor** dan **Buat Password** Anda sendiri (minimal 4 karakter). "
+                    "Setelah tersimpan, gunakan nama lengkap dan password tersebut pada tab **Log in** dengan peran **Tutor**."
                 )
                 akun_tutor_tersimpan = muat_akun_tutor()
 
@@ -2301,10 +2300,6 @@ if not st.session_state.logged_in:
                     nama_lengkap_tutor = st.text_input(
                         "Nama Lengkap Tutor",
                         placeholder="Contoh: Amalia Rahmawati"
-                    )
-                    username_tutor_baru = st.text_input(
-                        "Username Tutor",
-                        placeholder="Contoh: amalia_tutor"
                     )
                     c_pw1, c_pw2 = st.columns(2)
                     with c_pw1:
@@ -2328,31 +2323,27 @@ if not st.session_state.logged_in:
 
                 if submit_buat_tutor:
                     nama_t_bersih = " ".join(str(nama_lengkap_tutor or "").strip().split())
-                    uname_bersih = " ".join(str(username_tutor_baru or "").strip().split())
-                    uname_kunci = normalisasi_nama_kunci(uname_bersih)
+                    nama_t_kunci = normalisasi_nama_kunci(nama_t_bersih)
 
                     if not nama_t_bersih:
                         st.error("Nama Lengkap Tutor wajib diisi.")
-                    elif not uname_kunci:
-                        st.error("Username Tutor wajib diisi.")
                     elif len(pw_tutor_baru or "") < 4:
                         st.error("Password minimal 4 karakter.")
                     elif pw_tutor_baru != pw_tutor_konfirmasi:
                         st.error("Konfirmasi password tidak sama.")
                     else:
                         sudah_ada = any(
-                            normalisasi_nama_kunci(rec.get("username", k)) == uname_kunci
+                            normalisasi_nama_kunci(rec.get("nama_lengkap", k)) == nama_t_kunci
                             for k, rec in akun_tutor_tersimpan.items()
                             if isinstance(rec, dict)
                         )
                         if sudah_ada:
-                            st.error(f"Username **`{uname_bersih}`** sudah digunakan. Silakan pilih username lain.")
+                            st.error(f"Akun Tutor atas nama **{nama_t_bersih}** sudah terdaftar.")
                         else:
                             salt_baru = os.urandom(8).hex()
                             pw_hash_baru = hash_password_tutor(pw_tutor_baru, salt_baru)
                             now_t = waktu_wib_sekarang()
-                            akun_tutor_tersimpan[uname_bersih] = {
-                                "username": uname_bersih,
+                            akun_tutor_tersimpan[nama_t_bersih] = {
                                 "nama_lengkap": nama_t_bersih,
                                 "salt": salt_baru,
                                 "password_hash": pw_hash_baru,
@@ -2370,18 +2361,18 @@ if not st.session_state.logged_in:
                                 simpan_db_daftar_diri(db_dd_t)
 
                             st.success(
-                                f"Akun Tutor untuk **{nama_t_bersih}** dengan username **`{uname_bersih}`** berhasil dibuat! "
-                                "Silakan buka tab **Log in**, pilih **Tutor**, lalu masuk memakai username dan password Anda."
+                                f"Akun Tutor untuk **{nama_t_bersih}** berhasil dibuat! "
+                                "Silakan buka tab **Log in**, pilih **Tutor**, lalu masuk memakai nama lengkap dan password Anda."
                             )
 
                 if akun_tutor_tersimpan:
-                    daftar_uname_t = [
-                        str(rec.get("username", k)).strip()
+                    daftar_nama_t = [
+                        str(rec.get("nama_lengkap", k)).strip()
                         for k, rec in akun_tutor_tersimpan.items()
                         if isinstance(rec, dict)
                     ]
-                    if daftar_uname_t:
-                        st.caption(f"Username Tutor terdaftar: {', '.join(f'`{u}`' for u in daftar_uname_t)}")
+                    if daftar_nama_t:
+                        st.caption(f"Akun Tutor terdaftar: {', '.join(f'**{nm}**' for nm in daftar_nama_t)}")
 
             with tab_daftar:
                 st.subheader("Daftar Menjadi Siswa Pratama Course")
