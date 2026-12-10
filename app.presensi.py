@@ -26,49 +26,41 @@ FACE_CASCADE = cv2.CascadeClassifier(
 )
 
 
-def ambil_crop_wajah(img_bgr: np.ndarray, ukuran=(180, 180)):
-    """Mendeteksi wajah & memperketat crop ke area wajah saja (mengurangi latar & baju)."""
+def ambil_crop_wajah(img_bgr: np.ndarray, ukuran=(112, 112)):
+    """Deteksi wajah cepat & crop area wajah agar perbandingan lebih akurat."""
     h_orig, w_orig = img_bgr.shape[:2]
-    if w_orig > 720:
-        skala = 720 / w_orig
-        img_bgr = cv2.resize(img_bgr, (720, int(h_orig * skala)))
+    if w_orig > 480:
+        skala = 480 / w_orig
+        img_bgr = cv2.resize(img_bgr, (480, int(h_orig * skala)))
 
     gray = cv2.cvtColor(img_bgr, cv2.COLOR_BGR2GRAY)
-    clahe = cv2.createCLAHE(clipLimit=2.0, tileGridSize=(8, 8))
-    gray_norm = clahe.apply(gray)
+    gray_eq = cv2.equalizeHist(gray)
 
     faces = FACE_CASCADE.detectMultiScale(
-        gray_norm,
-        scaleFactor=1.1,
-        minNeighbors=4,
+        gray_eq,
+        scaleFactor=1.15,
+        minNeighbors=5,
         minSize=(45, 45)
     )
 
     if len(faces) > 0:
         x, y, w, h = max(faces, key=lambda r: r[2] * r[3])
-        # Pangkas sedikit pinggir kiri/kanan & bawah agar dominan wajah
         pad_x = int(w * 0.12)
-        pad_y_top = int(h * 0.08)
-        pad_y_bot = int(h * 0.05)
-
+        pad_y = int(h * 0.08)
         x1 = max(0, x + pad_x)
-        y1 = max(0, y + pad_y_top)
-        x2 = min(gray_norm.shape[1], x + w - pad_x)
-        y2 = min(gray_norm.shape[0], y + h - pad_y_bot)
-
+        y1 = max(0, y + pad_y)
+        x2 = min(gray_eq.shape[1], x + w - pad_x)
+        y2 = min(gray_eq.shape[0], y + h - pad_y)
         if x2 > x1 and y2 > y1:
-            wajah = gray_norm[y1:y2, x1:x2]
-            return cv2.resize(wajah, ukuran), True
+            return cv2.resize(gray_eq[y1:y2, x1:x2], ukuran), True
 
-    # Fallback jika cascade tidak mendeteksi wajah
-    h, w = gray_norm.shape[:2]
+    h, w = gray_eq.shape[:2]
     ch, cw = int(h * 0.55), int(w * 0.55)
-    y0, x0 = max(0, (h - ch) // 2 - int(h * 0.05)), max(0, (w - cw) // 2)
-    wajah = gray_norm[y0:y0 + ch, x0:x0 + cw]
-    return cv2.resize(wajah, ukuran), False
+    y0, x0 = max(0, (h - ch) // 2), max(0, (w - cw) // 2)
+    return cv2.resize(gray_eq[y0:y0 + ch, x0:x0 + cw], ukuran), False
 
 
-@st.cache_resource(show_spinner="Melatih pencocokan wajah dari database Siswa Les...")
+@st.cache_resource(show_spinner="Memuat database wajah...")
 def bangun_model_wajah(folder_db: str):
     ekstensi_valid = (".jpg", ".jpeg", ".png", ".webp")
     file_list = sorted([
@@ -80,7 +72,7 @@ def bangun_model_wajah(folder_db: str):
     labels = []
     id_to_nama = {}
     nama_to_path = {}
-    ref_faces = {}
+    ref_vecs = {}
 
     label_idx = 0
     for nama_file in file_list:
@@ -93,56 +85,51 @@ def bangun_model_wajah(folder_db: str):
             continue
 
         wajah, _ = ambil_crop_wajah(img_bgr)
-        wajah_flip = cv2.flip(wajah, 1)
-
         samples.append(wajah)
         labels.append(label_idx)
-        samples.append(wajah_flip)
+        samples.append(cv2.flip(wajah, 1))
         labels.append(label_idx)
 
         id_to_nama[label_idx] = nama_siswa
         nama_to_path[nama_siswa] = full_path
-        ref_faces[nama_siswa] = wajah.astype(np.float32)
+
+        vec = wajah.astype(np.float32).flatten()
+        vec = vec - np.mean(vec)
+        norm = np.linalg.norm(vec) + 1e-6
+        ref_vecs[nama_siswa] = vec / norm
         label_idx += 1
 
     if not samples:
         return None, {}, {}, {}
 
     recognizer = cv2.face.LBPHFaceRecognizer_create(
-        radius=1, neighbors=8, grid_x=8, grid_y=8
+        radius=1, neighbors=8, grid_x=6, grid_y=6
     )
     recognizer.train(samples, np.array(labels))
-    return recognizer, id_to_nama, nama_to_path, ref_faces
+    return recognizer, id_to_nama, nama_to_path, ref_vecs
 
 
-def cocokkan_wajah(img_bgr: np.ndarray, recognizer, id_to_nama: dict, nama_to_path: dict, ref_faces: dict):
-    wajah_cam, terdeteksi_wajah = ambil_crop_wajah(img_bgr)
+def cocokkan_wajah(img_bgr: np.ndarray, recognizer, id_to_nama: dict, nama_to_path: dict, ref_vecs: dict):
+    wajah_cam, terdeteksi = ambil_crop_wajah(img_bgr)
     label_id, lbph_dist = recognizer.predict(wajah_cam)
     nama_cocok = id_to_nama[label_id]
 
-    # Kombinasi skor LBPH + kemiripan kosinus/korelasinya pada crop wajah
-    cam_vec = wajah_cam.astype(np.float32).flatten()
-    db_vec = ref_faces[nama_cocok].flatten()
-    cam_vec = cam_vec - np.mean(cam_vec)
-    db_vec = db_vec - np.mean(db_vec)
+    vec_cam = wajah_cam.astype(np.float32).flatten()
+    vec_cam = vec_cam - np.mean(vec_cam)
+    vec_cam = vec_cam / (np.linalg.norm(vec_cam) + 1e-6)
 
-    denom = (np.linalg.norm(cam_vec) * np.linalg.norm(db_vec)) + 1e-6
-    cos_sim = float(np.dot(cam_vec, db_vec) / denom)  # -1 s/d 1
-    skor_cos = max(0.0, min(100.0, (cos_sim + 0.2) / 1.2 * 100.0))
+    cos_sim = float(np.dot(vec_cam, ref_vecs[nama_cocok]))  # -1 s/d 1
+    skor_cos = max(0.0, min(100.0, (cos_sim - 0.15) / 0.85 * 100.0))
+    skor_lbph = max(0.0, min(100.0, (115.0 - float(lbph_dist)) / 75.0 * 100.0))
 
-    # LBPH distance: makin kecil makin mirip (umumnya ~45-120 untuk wajah mirip)
-    skor_lbph = max(0.0, min(100.0, (135.0 - float(lbph_dist)) / 95.0 * 100.0))
-
-    skor_akhir = round((0.65 * skor_lbph) + (0.35 * skor_cos), 1)
-    if not terdeteksi_wajah:
-        skor_akhir = round(skor_akhir * 0.75, 1)
+    skor_akhir = round((0.55 * skor_lbph) + (0.45 * skor_cos), 1)
+    if not terdeteksi:
+        skor_akhir = round(skor_akhir * 0.65, 1)
 
     return {
         "nama": nama_cocok,
         "path": nama_to_path[nama_cocok],
-        "skor": skor_akhir,
-        "lbph_dist": round(float(lbph_dist), 1),
-        "terdeteksi_wajah": terdeteksi_wajah
+        "skor": skor_akhir
     }
 
 
@@ -160,20 +147,19 @@ def buat_file_excel(df: pd.DataFrame) -> bytes:
 if os.path.exists(LOGO_PATH):
     st.sidebar.image(LOGO_PATH, width="stretch")
 
-st.sidebar.title("Pengaturan Pencocokan")
+st.sidebar.title("Pengaturan")
 batas_cocok = st.sidebar.slider(
     "Batas Minimal Kemiripan (%)",
-    min_value=20.0,
-    max_value=90.0,
-    value=40.0,
-    step=1.0,
-    help="Turunkan jika siswa asli sering tertolak; naikkan jika foto orang lain sering dianggap cocok."
+    min_value=30.0,
+    max_value=95.0,
+    value=65.0,
+    step=1.0
 )
 
 st.title("Presensi Kamera — Pratama Course")
-st.caption("Ambil foto lewat kamera → Cocokkan wajah dengan database Siswa Les → Mirip = Hadir (sesuai nama file), Beda = Tidak Cocok.")
+st.caption("Ambil foto lewat kamera → Cocokkan wajah → Mirip = Hadir (sesuai nama file), Beda = Tidak Cocok.")
 
-recognizer, id_to_nama, nama_to_path, ref_faces = bangun_model_wajah(FOTO_DB_DIR)
+recognizer, id_to_nama, nama_to_path, ref_vecs = bangun_model_wajah(FOTO_DB_DIR)
 if recognizer is None or not id_to_nama:
     st.error(f"Tidak ada foto di folder `{FOTO_DB_DIR}`.")
     st.stop()
@@ -210,7 +196,7 @@ with col_cam:
             pil_img = Image.open(io.BytesIO(raw_bytes)).convert("RGB")
             img_bgr = cv2.cvtColor(np.array(pil_img), cv2.COLOR_RGB2BGR)
 
-            hasil = cocokkan_wajah(img_bgr, recognizer, id_to_nama, nama_to_path, ref_faces)
+            hasil = cocokkan_wajah(img_bgr, recognizer, id_to_nama, nama_to_path, ref_vecs)
             is_cocok = hasil["skor"] >= batas_cocok
 
             now = datetime.now()
@@ -257,7 +243,6 @@ with col_cam:
                     "nama": "Tidak Cocok",
                     "status": "Tidak Cocok",
                     "skor": hasil["skor"],
-                    "terdekat": hasil["nama"],
                     "tanggal": tgl_str,
                     "jam": jam_str,
                     "foto_cam": raw_bytes
