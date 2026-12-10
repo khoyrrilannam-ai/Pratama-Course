@@ -648,8 +648,35 @@ def bersihkan_df_keuangan(df: pd.DataFrame) -> pd.DataFrame:
     df_c["Nama Anak"] = df_c["Nama Anak"].astype(str).str.strip()
     df_c["Tanggal"] = df_c["Tanggal"].astype(str).str.strip()
     df_c["Bukti Pembayaran"] = df_c["Bukti Pembayaran"].astype(str).str.strip()
-    mask_ok = df_c["Nama Anak"].notna() & (df_c["Nama Anak"] != "") & (df_c["Nama Anak"].str.lower() != "nan")
+    mask_ok = (
+        df_c["Nama Anak"].notna()
+        & (df_c["Nama Anak"] != "")
+        & (df_c["Nama Anak"].str.lower() != "nan")
+        & df_c["Bukti Pembayaran"].notna()
+        & (df_c["Bukti Pembayaran"] != "")
+        & (df_c["Bukti Pembayaran"].str.lower() != "nan")
+    )
     return df_c[mask_ok].reset_index(drop=True)
+
+
+def ambil_kunci_sudah_bayar(df_keu: pd.DataFrame, filter_bulan: str = "Semua Periode") -> dict:
+    """
+    Mengembalikan mapping {nama_kunci: tanggal_bayar_terbaru} berdasarkan data Bukti Pembayaran.
+    """
+    df_ok = bersihkan_df_keuangan(df_keu)
+    if df_ok.empty:
+        return {}
+
+    if filter_bulan != "Semua Periode":
+        df_ok = df_ok[df_ok["Tanggal"].str.startswith(filter_bulan)]
+
+    sudah_bayar = {}
+    for _, row in df_ok.iterrows():
+        kunci = normalisasi_nama_kunci(row["Nama Anak"])
+        tgl_b = str(row["Tanggal"]).strip()
+        if kunci:
+            sudah_bayar[kunci] = tgl_b
+    return sudah_bayar
 
 
 def teks_aman_pdf(teks: str) -> str:
@@ -986,7 +1013,7 @@ if menu_aktif == "Daftar Diri":
             st.rerun()
 
 elif menu_aktif == "Keuangan":
-    st.title("Keuangan — Pembayaran & Tagihan Orang Tua")
+    st.title("Keuangan — Pembayaran & Daftar Tagihan Orang Tua")
     st.caption("Mengacu pada database Daftar Diri. Tarif: Reguler Rp. 100.000 | Private Rp. 150.000 | Door to door Rp. 300.000 - 600.000.")
 
     now_wib = waktu_wib_sekarang()
@@ -1108,21 +1135,48 @@ elif menu_aktif == "Keuangan":
                     df_keuangan = pd.concat([df_keuangan, baris_bayar], ignore_index=True)
                     df_keuangan = bersihkan_df_keuangan(df_keuangan)
                     df_keuangan.to_csv(KEUANGAN_CSV_PATH, index=False)
-                    st.success(f"Bukti pembayaran **{anak_pilih_byr}** ({now_wib.strftime('%Y-%m-%d')}) berhasil disimpan.")
+                    st.success(
+                        f"Bukti pembayaran **{anak_pilih_byr}** ({now_wib.strftime('%Y-%m-%d')}) tersimpan — "
+                        "otomatis dipindahkan ke daftar Sudah Bayar dan dikeluarkan dari Daftar Tagihan."
+                    )
                     st.rerun()
 
     st.divider()
 
-    st.subheader("Pesan Tagihan WhatsApp (Tanggal 24 & Pengingat Terakhir Tanggal 29)")
+    # Pengaturan acuan status bayar (per bulan atau sepanjang waktu)
+    daftar_bulan = sorted(
+        {str(t)[:7] for t in df_keuangan["Tanggal"] if len(str(t)) >= 7},
+        reverse=True
+    )
+    opsi_periode_bayar = ["Semua Periode"] + daftar_bulan
+    periode_bayar_aktif = st.selectbox(
+        "Acuan Status Pembayaran (Berdasarkan Bukti Pembayaran)",
+        options=opsi_periode_bayar,
+        index=0,
+        key="filter_periode_bayar"
+    )
+
+    map_sudah_bayar = ambil_kunci_sudah_bayar(df_keuangan, periode_bayar_aktif)
+    anak_belum_bayar = [
+        n for n in daftar_nama_keu if normalisasi_nama_kunci(n) not in map_sudah_bayar
+    ]
+    anak_sudah_bayar = [
+        n for n in daftar_nama_keu if normalisasi_nama_kunci(n) in map_sudah_bayar
+    ]
+
+    # Kolom Daftar Tagihan (Hanya yang Belum Bayar)
+    st.subheader(f"Daftar Tagihan (Belum Bayar) — {len(anak_belum_bayar)} Anak")
     hari_ini = now_wib.day
     if hari_ini == 24:
-        st.success("Hari ini **Tanggal 24** — Jadwal pesan tagihan pembayaran.")
+        st.success("Hari ini **Tanggal 24** — Jadwal pesan tagihan pembayaran untuk yang belum bayar.")
     elif hari_ini == 29:
-        st.warning("Hari ini **Tanggal 29** — Jadwal pesan pengingat terakhir.")
+        st.warning("Hari ini **Tanggal 29** — Jadwal pesan pengingat terakhir untuk yang belum bayar.")
 
-    if daftar_nama_keu:
+    if not anak_belum_bayar:
+        st.success("Semua anak pada database Daftar Diri sudah terdata membayar berdasarkan Bukti Pembayaran.")
+    else:
         jenis_pesan_pilih = st.radio(
-            "Jenis Pesan",
+            "Jenis Pesan Tagihan",
             options=["tanggal_24", "tanggal_29"],
             format_func=lambda x: (
                 "Tanggal 24 (Pesan Tagihan)"
@@ -1133,10 +1187,10 @@ elif menu_aktif == "Keuangan":
             horizontal=True
         )
 
-        kumpulan_pesan = []
+        kumpulan_pesan_tagihan = []
         jumlah_siap_wa = 0
 
-        for nama_anak in daftar_nama_keu:
+        for nama_anak in anak_belum_bayar:
             kls_a = db_daftar_diri.get(nama_anak, {}).get("jenis_kelas", "Reguler")
             _, desk_a = info_tagihan_kelas(kls_a, cfg_keu)
             no_wa_a = kontak_by_key.get(normalisasi_nama_kunci(nama_anak), {}).get("no_wa", "")
@@ -1145,34 +1199,85 @@ elif menu_aktif == "Keuangan":
 
             if no_wa_a:
                 jumlah_siap_wa += 1
-            kumpulan_pesan.append(f"--- {nama_anak} (WA: {no_wa_a or 'Belum diisi'}) ---\n{pesan_jadi}")
+            kumpulan_pesan_tagihan.append(f"--- {nama_anak} (WA: {no_wa_a or 'Belum diisi'}) ---\n{pesan_jadi}")
 
             with st.container(border=True):
                 c1_w, c2_w = st.columns([2.4, 1])
                 with c1_w:
-                    st.markdown(f"**{nama_anak}** ({kls_a} — {desk_a}) • WA: `{no_wa_a if no_wa_a else 'Belum diisi'}`")
+                    st.markdown(
+                        f"**{nama_anak}** • Status: **Belum Bayar** • Kelas: **{kls_a}** ({desk_a}) • "
+                        f"WA: `{no_wa_a if no_wa_a else 'Belum diisi'}`"
+                    )
                     st.text(pesan_jadi)
                 with c2_w:
                     st.write("")
                     if link_wa_a:
                         st.link_button("Buka WhatsApp", url=link_wa_a, type="primary", width="stretch")
                     else:
-                        st.button("WA Belum Diisi", disabled=True, key=f"no_wa_btn_{normalisasi_nama_kunci(nama_anak)}", width="stretch")
+                        st.button(
+                            "WA Belum Diisi",
+                            disabled=True,
+                            key=f"no_wa_btn_{normalisasi_nama_kunci(nama_anak)}",
+                            width="stretch"
+                        )
 
-        st.caption(f"Total anak di Daftar Diri: **{len(daftar_nama_keu)}** • Nomor WA siap dikirim: **{jumlah_siap_wa}**")
-        with st.expander("Salin Semua Pesan Sekaligus (Untuk Semua Anak)", expanded=False):
+        st.caption(f"Total Belum Bayar: **{len(anak_belum_bayar)}** • Nomor WA siap dikirim: **{jumlah_siap_wa}**")
+        with st.expander("Salin Semua Pesan Daftar Tagihan (Belum Bayar)", expanded=False):
             st.text_area(
-                "Semua Pesan Siap Salin",
-                value="\n\n".join(kumpulan_pesan),
-                height=220,
-                key="semua_pesan_wa_area"
+                "Semua Pesan Belum Bayar",
+                value="\n\n".join(kumpulan_pesan_tagihan),
+                height=200,
+                key="semua_pesan_belum_bayar"
             )
 
     st.divider()
 
+    # Bagian Terpisah: Data Orang Tua / Anak yang Sudah Bayar (Tidak Ditagih)
+    st.subheader(f"Sudah Bayar (Tidak Ditagih) — {len(anak_sudah_bayar)} Anak")
+    if not anak_sudah_bayar:
+        st.info("Belum ada anak yang terdata membayar pada acuan yang dipilih.")
+    else:
+        for nama_sb in anak_sudah_bayar:
+            kunci_sb = normalisasi_nama_kunci(nama_sb)
+            tgl_sb = map_sudah_bayar.get(kunci_sb, "-")
+            kls_sb = db_daftar_diri.get(nama_sb, {}).get("jenis_kelas", "Reguler")
+            row_bukti_anak = df_keuangan[
+                df_keuangan["Nama Anak"].apply(normalisasi_nama_kunci) == kunci_sb
+            ]
+            bukti_terakhir = str(row_bukti_anak.iloc[-1]["Bukti Pembayaran"]) if not row_bukti_anak.empty else "-"
+
+            with st.container(border=True):
+                cs1, cs2 = st.columns([2.5, 1])
+                with cs1:
+                    st.markdown(f"**{nama_sb}** ({kls_sb}) — Status: **Sudah Bayar** (Tanggal: **{tgl_sb}**)")
+                    st.caption(f"Bukti Pembayaran: `{bukti_terakhir}`")
+                with cs2:
+                    if st.button(
+                        "Tagih Ulang (Hapus Bukti)",
+                        key=f"tagih_ulang_{kunci_sb}",
+                        type="secondary",
+                        width="stretch"
+                    ):
+                        mask_anak = df_keuangan["Nama Anak"].apply(normalisasi_nama_kunci) == kunci_sb
+                        for _, r_del in df_keuangan[mask_anak].iterrows():
+                            nf_b = str(r_del.get("Bukti Pembayaran", "")).strip()
+                            pb_b = os.path.join(BUKTI_BAYAR_DIR, os.path.basename(nf_b))
+                            if nf_b and os.path.exists(pb_b) and os.path.isfile(pb_b):
+                                try:
+                                    os.remove(pb_b)
+                                except OSError:
+                                    pass
+                        df_keuangan = df_keuangan[~mask_anak].reset_index(drop=True)
+                        df_keuangan.to_csv(KEUANGAN_CSV_PATH, index=False)
+                        st.success(f"**{nama_sb}** dikembalikan ke Daftar Tagihan.")
+                        st.rerun()
+
+    st.divider()
+
+    # Rekap Keuangan + Output Excel & PDF Keuangan (Nama Anak, Bukti Pembayaran, Tanggal)
     col_hk, col_dl_ex, col_dl_pdf = st.columns([2.2, 1, 1])
     with col_hk:
-        st.subheader("Rekap Keuangan")
+        st.subheader("Rekap Bukti Pembayaran (Excel & PDF)")
     with col_dl_ex:
         excel_keu_bytes = buat_excel_keuangan(df_keuangan)
         st.download_button(
@@ -1195,7 +1300,7 @@ elif menu_aktif == "Keuangan":
         )
 
     if df_keuangan.empty:
-        st.info("Belum ada data keuangan.")
+        st.info("Belum ada data bukti pembayaran.")
     else:
         st.dataframe(
             df_keuangan[KOLOM_KEUANGAN_INTI].iloc[::-1].reset_index(drop=True),
@@ -1203,7 +1308,7 @@ elif menu_aktif == "Keuangan":
             hide_index=True
         )
 
-        with st.expander("Pratonton Bukti Pembayaran & Hapus Data", expanded=False):
+        with st.expander("Pratonton Bukti Pembayaran & Hapus Baris", expanded=False):
             for idx_k, row_k in df_keuangan.iloc[::-1].iterrows():
                 nama_f_bukti = str(row_k.get("Bukti Pembayaran", "")).strip()
                 p_bukti = os.path.join(BUKTI_BAYAR_DIR, os.path.basename(nama_f_bukti))
@@ -1226,7 +1331,7 @@ elif menu_aktif == "Keuangan":
                                     pass
                             df_keuangan = df_keuangan.drop(index=idx_k).reset_index(drop=True)
                             df_keuangan.to_csv(KEUANGAN_CSV_PATH, index=False)
-                            st.success("Data keuangan dihapus.")
+                            st.success("Data bukti pembayaran dihapus.")
                             st.rerun()
 
 elif menu_aktif == "Presensi":
