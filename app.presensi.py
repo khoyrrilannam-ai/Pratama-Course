@@ -378,6 +378,52 @@ def simpan_e_raport(data_list: list):
     simpan_json_aman(E_RAPORT_PATH, data_list)
 
 
+def tampilkan_konten_e_raport(item_r: dict, tgl_unduh_str: str, key_prefix: str):
+    """Menampilkan detail E-Raport bulanan beserta tombol download PDF."""
+    st.markdown("**Bagian A - IDENTITAS**")
+    st.write(
+        f"Nama Lengkap: **{item_r.get('nama_lengkap', '-')}** • "
+        f"Tanggal: **{item_r.get('tanggal', '-')}** • "
+        f"Program Belajar: **{item_r.get('program_belajar', '-')}** • "
+        f"Tutor: **{item_r.get('nama_tutor', '-')}**"
+    )
+    st.markdown("**Bagian B - LAPORAN UTAMA**")
+    st.write(f"Kehadiran Bulan Ini: {item_r.get('kehadiran_bulan_ini') or '-'}")
+    st.write(f"Materi yang sudah dikuasai:\n{item_r.get('materi_dikuasai') or '-'}")
+    st.write(f"Materi yang masih perlu bimbingan:\n{item_r.get('materi_bimbingan') or '-'}")
+    st.write(f"Sikap dan Perilaku: {item_r.get('sikap_perilaku') or '-'}")
+
+    st.markdown("**Bagian C - BAKAT/POTENSI & PESAN**")
+    st.write(f"Pemahaman karakter anak: {item_r.get('pemahaman_karakter') or '-'}")
+    st.write(f"Bakat/Potensi yang terlihat: {item_r.get('bakat_potensi') or '-'}")
+    st.write(f"Catatan Kendala Anak: {item_r.get('catatan_kendala') or '-'}")
+    st.write(f"Saran untuk Orang Tua: {item_r.get('saran_orang_tua') or '-'}")
+
+    st.markdown("**Bagian D - PENILAIAN NUMERIK**")
+    num_d = item_r.get("penilaian_numerik", {})
+    st.write(
+        f"• Matematika: **{SKALA_NILAI_NUMERIK.get(int(num_d.get('Matematika', 3)), num_d.get('Matematika'))}**\n"
+        f"• Bahasa Indonesia: **{SKALA_NILAI_NUMERIK.get(int(num_d.get('Bahasa Indonesia', 3)), num_d.get('Bahasa Indonesia'))}**\n"
+        f"• Bahasa Inggris: **{SKALA_NILAI_NUMERIK.get(int(num_d.get('Bahasa Inggris', 3)), num_d.get('Bahasa Inggris'))}**\n"
+        f"• Ilmu Pengetahuan Alam (IPA): **{SKALA_NILAI_NUMERIK.get(int(num_d.get('Ilmu Pengetahuan Alam (IPA)', 3)), num_d.get('Ilmu Pengetahuan Alam (IPA)'))}**\n"
+        f"• Nilai/Predikat Bulan Ini: **{item_r.get('predikat_bulan_ini', '-')}**"
+    )
+
+    pdf_raport_bytes = buat_pdf_e_raport(item_r)
+    nama_file_r = "".join(
+        c if c.isalnum() or c in (" ", "_", "-") else "_"
+        for c in str(item_r.get("nama_lengkap", "Siswa"))
+    ).strip().replace(" ", "_")
+    st.download_button(
+        label="Download E-Raport (.pdf)",
+        data=pdf_raport_bytes,
+        file_name=f"ERaport_{nama_file_r}_{tgl_unduh_str}.pdf",
+        mime="application/pdf",
+        type="primary",
+        key=key_prefix
+    )
+
+
 def hitung_kehadiran_bulan_ini(df_rekap_data: pd.DataFrame, nama_siswa: str, tgl_obj) -> tuple[int, str]:
     """Menghitung jumlah kehadiran siswa pada bulan/tahun (YYYY-MM) dari database presensi."""
     if not nama_siswa or df_rekap_data is None or df_rekap_data.empty:
@@ -1759,7 +1805,7 @@ if not st.session_state.logged_in:
 
 role_aktif = st.session_state.user_role
 if role_aktif == "Siswa":
-    menu_tersedia = ["Presensi", "Keuangan"]
+    menu_tersedia = ["Presensi", "Keuangan", "Laporan Pembelajaran"]
 elif role_aktif == "Tutor":
     menu_tersedia = ["Presensi", "Daftar Diri", "E-Raport Pratama Course"]
 else:
@@ -1813,7 +1859,57 @@ else:
 
 df_keuangan = muat_df_keuangan_aman()
 
-if menu_aktif == "Daftar Diri":
+if menu_aktif == "Laporan Pembelajaran":
+    now_wib_lap = waktu_wib_sekarang()
+    tgl_unduh_lap = now_wib_lap.strftime("%Y-%m-%d")
+
+    st.title("Laporan Pembelajaran — E-Raport Siswa")
+    st.caption("Tampilan E-Raport bulanan siswa dan unduhan dokumen PDF.")
+
+    daftar_raport_siswa = muat_e_raport()
+    if not daftar_raport_siswa:
+        st.info("Belum ada data E-Raport yang tersedia.")
+    else:
+        daftar_nama_raport = sorted(
+            {
+                str(item.get("nama_lengkap", "")).strip()
+                for item in daftar_raport_siswa
+                if str(item.get("nama_lengkap", "")).strip()
+            }
+        )
+        filter_nama_lap = st.selectbox(
+            "Filter Nama Siswa",
+            options=["Semua Siswa"] + daftar_nama_raport,
+            index=0,
+            key="filter_nama_laporan_siswa"
+        )
+
+        if filter_nama_lap == "Semua Siswa":
+            raport_tersaring = list(reversed(daftar_raport_siswa))
+        else:
+            kunci_flt = normalisasi_nama_kunci(filter_nama_lap)
+            raport_tersaring = [
+                item for item in reversed(daftar_raport_siswa)
+                if normalisasi_nama_kunci(item.get("nama_lengkap", "")) == kunci_flt
+            ]
+
+        if not raport_tersaring:
+            st.info("Belum ada E-Raport untuk siswa yang dipilih.")
+        else:
+            for idx_lap, item_lap in enumerate(raport_tersaring):
+                judul_lap = (
+                    f"{item_lap.get('nama_lengkap', '-')} — {item_lap.get('tanggal', '-')} "
+                    f"| Predikat: {item_lap.get('predikat_bulan_ini', '-')} (Tutor: {item_lap.get('nama_tutor', '-')})"
+                )
+                with st.container(border=True):
+                    st.subheader(judul_lap)
+                    tampilkan_konten_e_raport(
+                        item_lap,
+                        tgl_unduh_str=tgl_unduh_lap,
+                        key_prefix=f"dl_raport_siswa_{idx_lap}_{item_lap.get('id', idx_lap)}"
+                    )
+
+elif menu_aktif == "Daftar Diri":
     st.title("Daftar Diri — Scan Wajah Database")
     st.caption("Jenis kelas 'Tutor' ditandai sebagai tenaga pengajar dan otomatis tidak masuk ke penagihan.")
 
@@ -2193,60 +2289,20 @@ elif menu_aktif == "E-Raport Pratama Course":
                 f"| Predikat: {item_r.get('predikat_bulan_ini', '-')} (Tutor: {item_r.get('nama_tutor', '-')})"
             )
             with st.expander(judul_exp, expanded=(idx_r == 0)):
-                st.markdown("**Bagian A - IDENTITAS**")
-                st.write(
-                    f"Nama Lengkap: **{item_r.get('nama_lengkap', '-')}** • "
-                    f"Tanggal: **{item_r.get('tanggal', '-')}** • "
-                    f"Program Belajar: **{item_r.get('program_belajar', '-')}** • "
-                    f"Tutor: **{item_r.get('nama_tutor', '-')}**"
+                tampilkan_konten_e_raport(
+                    item_r,
+                    tgl_unduh_str=now_wib_raport.strftime("%Y-%m-%d"),
+                    key_prefix=f"dl_raport_{idx_asli}"
                 )
-                st.markdown("**Bagian B - LAPORAN UTAMA**")
-                st.write(f"Kehadiran Bulan Ini: {item_r.get('kehadiran_bulan_ini') or '-'}")
-                st.write(f"Materi yang sudah dikuasai:\n{item_r.get('materi_dikuasai') or '-'}")
-                st.write(f"Materi yang masih perlu bimbingan:\n{item_r.get('materi_bimbingan') or '-'}")
-                st.write(f"Sikap dan Perilaku: {item_r.get('sikap_perilaku') or '-'}")
-
-                st.markdown("**Bagian C - BAKAT/POTENSI & PESAN**")
-                st.write(f"Pemahaman karakter anak: {item_r.get('pemahaman_karakter') or '-'}")
-                st.write(f"Bakat/Potensi yang terlihat: {item_r.get('bakat_potensi') or '-'}")
-                st.write(f"Catatan Kendala Anak: {item_r.get('catatan_kendala') or '-'}")
-                st.write(f"Saran untuk Orang Tua: {item_r.get('saran_orang_tua') or '-'}")
-
-                st.markdown("**Bagian D - PENILAIAN NUMERIK**")
-                num_d = item_r.get("penilaian_numerik", {})
-                st.write(
-                    f"• Matematika: **{SKALA_NILAI_NUMERIK.get(int(num_d.get('Matematika', 3)), num_d.get('Matematika'))}**\n"
-                    f"• Bahasa Indonesia: **{SKALA_NILAI_NUMERIK.get(int(num_d.get('Bahasa Indonesia', 3)), num_d.get('Bahasa Indonesia'))}**\n"
-                    f"• Bahasa Inggris: **{SKALA_NILAI_NUMERIK.get(int(num_d.get('Bahasa Inggris', 3)), num_d.get('Bahasa Inggris'))}**\n"
-                    f"• Ilmu Pengetahuan Alam (IPA): **{SKALA_NILAI_NUMERIK.get(int(num_d.get('Ilmu Pengetahuan Alam (IPA)', 3)), num_d.get('Ilmu Pengetahuan Alam (IPA)'))}**\n"
-                    f"• Nilai/Predikat Bulan Ini: **{item_r.get('predikat_bulan_ini', '-')}**"
-                )
-
-                col_pdf_r, col_del_r = st.columns([2, 1])
-                with col_pdf_r:
-                    pdf_raport_bytes = buat_pdf_e_raport(item_r)
-                    nama_file_r = "".join(
-                        c if c.isalnum() or c in (" ", "_", "-") else "_"
-                        for c in str(item_r.get("nama_lengkap", "Siswa"))
-                    ).strip().replace(" ", "_")
-                    st.download_button(
-                        label="Download E-Raport (.pdf)",
-                        data=pdf_raport_bytes,
-                        file_name=f"ERaport_{nama_file_r}_{now_wib_raport.strftime('%Y-%m-%d')}.pdf",
-                        mime="application/pdf",
-                        type="primary",
-                        key=f"dl_raport_{idx_asli}"
-                    )
-                with col_del_r:
-                    if role_aktif == "Administrator" and st.button(
-                        "Hapus E-Raport",
-                        type="secondary",
-                        key=f"del_raport_{idx_asli}"
-                    ):
-                        daftar_raport_arsip.pop(idx_asli)
-                        simpan_e_raport(daftar_raport_arsip)
-                        st.success("Data E-Raport dihapus.")
-                        st.rerun()
+                if role_aktif == "Administrator" and st.button(
+                    "Hapus E-Raport",
+                    type="secondary",
+                    key=f"del_raport_{idx_asli}"
+                ):
+                    daftar_raport_arsip.pop(idx_asli)
+                    simpan_e_raport(daftar_raport_arsip)
+                    st.success("Data E-Raport dihapus.")
+                    st.rerun()
 
 elif menu_aktif == "Keuangan":
     now_wib = waktu_wib_sekarang()
@@ -2649,7 +2705,7 @@ elif menu_aktif == "Presensi":
                 with cg2:
                     lon_man = st.number_input(
                         "Longitude",
-                        value=float(lon_aktif) if lon_aktif is not None else titik_aktif[0][1],
+                        value=float(lon_aktif) if lat_aktif is not None else titik_aktif[0][1],
                         format="%.6f",
                         step=0.000010,
                         key="tutor_lon_manual"
