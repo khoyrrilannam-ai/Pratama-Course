@@ -67,6 +67,88 @@ AREA_KOORDINAT_TUTOR_MAP = {
     ],
 }
 
+PROFIL_TIM_DATA = [
+    {
+        "nama": "Adi Putra Pratama, A.P.Par.",
+        "panggilan": "Adi",
+        "peran_singkat": "Pimpinan & Praktisi Perhotelan",
+        "tanggal_lahir": "Marga Mulya, 25 Mei 2000",
+        "pendidikan_terakhir": "Sekolah Perhotelan IDEA METRO",
+        "foto_kandidat": [
+            "Adi Putra Pratama, A.P.Par..jpeg",
+            "Adi Putra Pratama, A.P.Par.jpg",
+            "Adi Putra Pratama.jpeg",
+            "Adi Putra Pratama.jpg",
+            "Adi.jpeg",
+            "Adi.jpg",
+        ],
+        "keahlian": [
+            "Profesionalitas bidang Perhotelan",
+            "Usaha ternak ayam hias",
+        ],
+        "pengalaman_kerja": [
+            "Sales Sembako",
+            "Sales Aksesoris",
+            "IDEA Metro",
+            "'El Royal Hotel Jakarta",
+            "Swiss Bell Hotel Bandar Lampung",
+        ],
+    },
+    {
+        "nama": "Amalia Rahmawati",
+        "panggilan": "Amel",
+        "peran_singkat": "Pendidik Multilingual & Pendamping Usaha",
+        "tanggal_lahir": "Bandar Agung, 9 November 2004",
+        "pendidikan_terakhir": "SMA NEGERI 1 TERUSAN NUNYAI",
+        "foto_kandidat": [
+            "Amalia Rahmawati.jpeg",
+            "Amalia Rahmawati.jpg",
+            "Amalia.jpeg",
+            "Amalia.jpg",
+            "Amel.jpeg",
+            "Amel.jpg",
+        ],
+        "keahlian": [
+            "Bahasa multilingual (Indonesia, inggris, jepang)",
+            "Memahami kondisi psikologi sekitar dari karakter dan lingkungan",
+            "Membangun sistem kerja dasar dan mendalam",
+            "Peserta P3H",
+        ],
+        "pengalaman_kerja": [
+            "Mengajar sekolah",
+            "Mengajar bimbel",
+            "Berdagang",
+            "Baby sitter lansia/bayi",
+            "Pendamping Pembuatan Sertifikat Halal",
+            "Pembuatan NIB",
+            "Pembuatan NPWP",
+        ],
+    },
+    {
+        "nama": "Farelia Indriyani",
+        "panggilan": "Farelia",
+        "peran_singkat": "Pendidik & Kreator Visual / Media",
+        "tanggal_lahir": "25 April 2007",
+        "pendidikan_terakhir": "MAN 1 LAMPUNG TENGAH",
+        "foto_kandidat": [
+            "Farelia Indriyani.jpeg",
+            "Farelia Indriyani.jpg",
+            "Farelia.jpeg",
+            "Farelia.jpg",
+        ],
+        "keahlian": [
+            "Editor",
+            "Foto/Videografer",
+            "Pemahaman Bahasa Inggris",
+        ],
+        "pengalaman_kerja": [
+            "Mengajar SMP INTEGRAL",
+            "Mengajar SMA INTEGRAL",
+            "Mengajar Bimbel",
+        ],
+    },
+]
+
 os.makedirs(FOTO_DB_DIR, exist_ok=True)
 os.makedirs(LOG_DIR, exist_ok=True)
 os.makedirs(DAFTAR_DIRI_FOTO_DIR, exist_ok=True)
@@ -250,6 +332,44 @@ def verifikasi_login_tutor(nama_input: str, password_input: str) -> tuple[bool, 
             return False, "", "", "Password Tutor tidak sesuai untuk akun tersebut."
 
     return False, "", "", "Akun Tutor belum terdaftar. Buat akun Tutor terlebih dahulu pada tab Buat Akun Tutor."
+
+
+def cari_file_foto_profil(profil_item: dict):
+    """Mencari file foto profil secara fleksibel di folder aplikasi atau subfolder foto_profil."""
+    folder_kandidat = [
+        BASE_DIR,
+        os.path.join(BASE_DIR, "foto_profil"),
+        os.path.join(BASE_DIR, "profil"),
+    ]
+    kandidat_nama = list(profil_item.get("foto_kandidat", []))
+    nama_penuh = str(profil_item.get("nama", "")).strip()
+    if nama_penuh:
+        for ext in (".jpeg", ".jpg", ".png", ".webp"):
+            kandidat_nama.append(f"{nama_penuh}{ext}")
+
+    for folder in folder_kandidat:
+        if not os.path.isdir(folder):
+            continue
+        for fname in kandidat_nama:
+            p_cek = os.path.join(folder, fname)
+            if os.path.exists(p_cek) and os.path.isfile(p_cek):
+                return p_cek
+
+        # Pencocokan longgar berdasarkan kata kunci nama
+        kunci_target = re.sub(r"[^a-z0-9]+", "", normalisasi_nama_kunci(nama_penuh))
+        if kunci_target:
+            for entri in os.listdir(folder):
+                p_entri = os.path.join(folder, entri)
+                if not os.path.isfile(p_entri):
+                    continue
+                base_e, ext_e = os.path.splitext(entri)
+                if ext_e.lower() not in (".jpg", ".jpeg", ".png", ".webp"):
+                    continue
+                bersih_e = re.sub(r"[^a-z0-9]+", "", base_e.lower())
+                if kunci_target in bersih_e or bersih_e in kunci_target:
+                    return p_entri
+
+    return None
 
 
 def terapkan_tema_holographic():
@@ -443,6 +563,80 @@ def terapkan_tema_holographic():
             overflow-wrap: anywhere;
         }
 
+        .profile-badge {
+            display: inline-block;
+            padding: 4px 11px;
+            border-radius: 999px;
+            font-size: 11.5px;
+            font-weight: 700;
+            background: linear-gradient(120deg, rgba(37, 99, 235, 0.14), rgba(124, 58, 237, 0.16));
+            color: var(--text-accent) !important;
+            border: 1px solid var(--border-soft);
+            margin-bottom: 8px;
+        }
+
+        .profile-meta-box {
+            background: var(--surface-pill);
+            border: 1px solid var(--border-soft);
+            border-radius: 14px;
+            padding: 11px 14px;
+            margin-bottom: 12px;
+        }
+
+        .profile-meta-row {
+            font-size: 13px;
+            line-height: 1.55;
+            margin: 0 0 4px 0;
+        }
+
+        .profile-meta-row:last-child {
+            margin-bottom: 0;
+        }
+
+        .profile-sec-title {
+            font-size: 13px;
+            font-weight: 700;
+            color: var(--text-heading) !important;
+            margin: 10px 0 6px 0;
+            text-transform: uppercase;
+            letter-spacing: 0.04em;
+        }
+
+        .profile-chip {
+            display: inline-block;
+            padding: 5px 10px;
+            margin: 0 6px 6px 0;
+            border-radius: 10px;
+            font-size: 12.5px;
+            font-weight: 600;
+            background: var(--surface-pill);
+            color: var(--text-primary) !important;
+            border: 1px solid var(--border-soft);
+        }
+
+        .profile-exp-item {
+            font-size: 13px;
+            line-height: 1.48;
+            padding: 5px 10px;
+            margin-bottom: 5px;
+            border-radius: 10px;
+            background: var(--surface-pill);
+            border-left: 3px solid #7C3AED;
+        }
+
+        .profile-foto-placeholder {
+            height: 250px;
+            border-radius: 16px;
+            border: 1px dashed var(--border-strong);
+            background: var(--surface-pill);
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            text-align: center;
+            padding: 16px;
+        }
+
         h1 {
             background: var(--title-grad);
             -webkit-background-clip: text;
@@ -611,6 +805,69 @@ def render_kartu_rekening(cfg: dict):
         """,
         unsafe_allow_html=True,
     )
+
+
+def render_kartu_profil_anggota(nomor_urut: int, profil_item: dict):
+    """Menampilkan kartu foto dan biodata lengkap satu anggota tim."""
+    foto_path = cari_file_foto_profil(profil_item)
+    chips_html = "".join(
+        f'<span class="profile-chip">✦ {kh}</span>'
+        for kh in profil_item.get("keahlian", [])
+    )
+    pengalaman_html = "".join(
+        f'<div class="profile-exp-item"><strong>{idx_e}.</strong> {exp}</div>'
+        for idx_e, exp in enumerate(profil_item.get("pengalaman_kerja", []), start=1)
+    )
+
+    with st.container(border=True):
+        col_foto, col_bio = st.columns([0.92, 1.58], gap="large")
+        with col_foto:
+            if foto_path and os.path.exists(foto_path):
+                st.image(
+                    foto_path,
+                    caption=profil_item["nama"],
+                    width="stretch"
+                )
+            else:
+                st.markdown(
+                    f"""
+                    <div class="profile-foto-placeholder">
+                        <p style="font-weight:700; margin:0 0 6px 0;">Foto Belum Ditemukan</p>
+                        <p style="font-size:12px; opacity:0.85; margin:0;">
+                            Simpan file <strong>{profil_item['nama']}.jpeg</strong> di folder aplikasi atau folder <code>foto_profil/</code>.
+                        </p>
+                    </div>
+                    """,
+                    unsafe_allow_html=True,
+                )
+
+            st.caption(
+                f"• **Jumlah Keahlian:** {len(profil_item.get('keahlian', []))}\n"
+                f"• **Pengalaman Kerja:** {len(profil_item.get('pengalaman_kerja', []))} bidang"
+            )
+
+        with col_bio:
+            st.markdown(
+                f'<span class="profile-badge">PROFIL #{nomor_urut} • {profil_item["peran_singkat"]}</span>',
+                unsafe_allow_html=True,
+            )
+            st.subheader(profil_item["nama"])
+
+            st.markdown(
+                f"""
+                <div class="profile-meta-box">
+                    <p class="profile-meta-row"><strong>Tanggal lahir :</strong> {profil_item['tanggal_lahir']}</p>
+                    <p class="profile-meta-row"><strong>Pendidikan terakhir :</strong> {profil_item['pendidikan_terakhir']}</p>
+                </div>
+                """,
+                unsafe_allow_html=True,
+            )
+
+            st.markdown('<div class="profile-sec-title">Keahlian</div>', unsafe_allow_html=True)
+            st.markdown(chips_html, unsafe_allow_html=True)
+
+            st.markdown('<div class="profile-sec-title">Pengalaman kerja</div>', unsafe_allow_html=True)
+            st.markdown(pengalaman_html, unsafe_allow_html=True)
 
 
 def render_hero_banner(role_label: str, user_display: str, menu_label: str, now_dt: datetime):
@@ -2716,11 +2973,11 @@ if role_aktif == "Tutor":
         st.rerun()
 
 if role_aktif == "Siswa":
-    menu_tersedia = ["Presensi", "Keuangan", "Laporan Pembelajaran"]
+    menu_tersedia = ["Presensi", "Keuangan", "Laporan Pembelajaran", "Profile"]
 elif role_aktif == "Tutor":
-    menu_tersedia = ["Presensi", "Daftar Diri", "E-Raport Pratama Course", "Apresiasi"]
+    menu_tersedia = ["Presensi", "Daftar Diri", "E-Raport Pratama Course", "Apresiasi", "Profile"]
 else:
-    menu_tersedia = ["Presensi", "Daftar Diri", "Keuangan", "Keuangan Tutor", "E-Raport Pratama Course"]
+    menu_tersedia = ["Presensi", "Daftar Diri", "Keuangan", "Keuangan Tutor", "E-Raport Pratama Course", "Profile"]
 
 if os.path.exists(LOGO_PATH):
     st.sidebar.image(LOGO_PATH, width="stretch")
@@ -2781,7 +3038,35 @@ render_hero_banner(
     now_dt=waktu_wib_sekarang()
 )
 
-if menu_aktif == "Laporan Pembelajaran":
+if menu_aktif == "Profile":
+    st.title("Profile — Tim & Pengelola Pratama Course")
+    st.caption("Urutan profil: **Adi Putra Pratama, A.P.Par.** • **Amalia Rahmawati** • **Farelia Indriyani**.")
+
+    p_m1, p_m2, p_m3 = st.columns(3)
+    p_m1.metric("Anggota Profil", f"{len(PROFIL_TIM_DATA)} Orang")
+    p_m2.metric("Urutan #1", "Adi Putra Pratama, A.P.Par.")
+    p_m3.metric("Urutan #2 & #3", "Amalia Rahmawati • Farelia Indriyani")
+
+    filter_profil_pilih = st.radio(
+        "Tampilan Profil",
+        options=["Semua (Urutan Adi, Amel, Farelia)", "Adi Putra Pratama, A.P.Par.", "Amalia Rahmawati", "Farelia Indriyani"],
+        horizontal=True,
+        key="radio_filter_profil_tim"
+    )
+
+    if filter_profil_pilih == "Semua (Urutan Adi, Amel, Farelia)":
+        daftar_tampil_profil = list(enumerate(PROFIL_TIM_DATA, start=1))
+    else:
+        daftar_tampil_profil = [
+            (idx_p, item_p)
+            for idx_p, item_p in enumerate(PROFIL_TIM_DATA, start=1)
+            if item_p["nama"] == filter_profil_pilih
+        ]
+
+    for idx_urutan, profil_obj in daftar_tampil_profil:
+        render_kartu_profil_anggota(idx_urutan, profil_obj)
+
+elif menu_aktif == "Laporan Pembelajaran":
     now_wib_lap = waktu_wib_sekarang()
     tgl_unduh_lap = now_wib_lap.strftime("%Y-%m-%d")
 
