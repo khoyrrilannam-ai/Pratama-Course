@@ -414,6 +414,35 @@ def terapkan_tema_holographic():
             margin: 0;
         }
 
+        .rek-grid {
+            display: grid;
+            grid-template-columns: repeat(auto-fit, minmax(175px, 1fr));
+            gap: 10px;
+            margin-top: 8px;
+        }
+
+        .rek-item {
+            background: var(--surface-pill);
+            border: 1px solid var(--border-soft);
+            border-radius: 14px;
+            padding: 10px 14px;
+        }
+
+        .rek-label {
+            font-size: 12px;
+            color: var(--text-secondary) !important;
+            margin: 0 0 4px 0;
+        }
+
+        .rek-value {
+            font-size: 16px;
+            font-weight: 750;
+            color: var(--text-heading) !important;
+            margin: 0;
+            word-break: break-word;
+            overflow-wrap: anywhere;
+        }
+
         h1 {
             background: var(--title-grad);
             -webkit-background-clip: text;
@@ -554,6 +583,31 @@ def terapkan_tema_holographic():
             border-color: var(--border-soft) !important;
         }
         </style>
+        """,
+        unsafe_allow_html=True,
+    )
+
+
+def render_kartu_rekening(cfg: dict):
+    bank_t = str(cfg.get("bank", "BRI"))
+    rek_t = str(cfg.get("no_rekening", "5596 0101 3629 502"))
+    an_t = str(cfg.get("atas_nama", "Amalia Rahmawati"))
+    st.markdown(
+        f"""
+        <div class="rek-grid">
+            <div class="rek-item">
+                <p class="rek-label">Bank</p>
+                <p class="rek-value">{bank_t}</p>
+            </div>
+            <div class="rek-item">
+                <p class="rek-label">Nomor Rekening</p>
+                <p class="rek-value">{rek_t}</p>
+            </div>
+            <div class="rek-item">
+                <p class="rek-label">Atas Nama</p>
+                <p class="rek-value">{an_t}</p>
+            </div>
+        </div>
         """,
         unsafe_allow_html=True,
     )
@@ -2098,7 +2152,6 @@ def buat_pdf_e_raport(raport: dict) -> bytes:
         w_ttd_box = 84.0
         x_ttd = pdf.l_margin + w_eff - w_ttd_box
 
-        # Cek apakah blok tanda tangan (~32 mm) masih muat di halaman saat ini
         if pdf.get_y() + 32.0 > (pdf.h - pdf.b_margin):
             pdf.add_page()
 
@@ -2786,7 +2839,6 @@ elif menu_aktif == "Apresiasi":
     now_wib_apr = waktu_wib_sekarang()
     keu_tutor_db = muat_keuangan_tutor()
 
-    # Terkunci ketat pada akun Tutor yang sedang login berdasarkan password-nya
     tutor_pilih_apr = str(user_display or "").strip()
 
     st.title("Apresiasi — Gaji, Bonus & Slip Gaji Tutor")
@@ -3585,10 +3637,8 @@ elif menu_aktif == "Keuangan":
             "Tarif: Reguler Rp. 100.000 | Private Rp. 150.000 | Door to door Rp. 300.000 - 600.000."
         )
         with st.container(border=True):
-            rk1, rk2, rk3 = st.columns(3)
-            rk1.metric("Bank", cfg_keu["bank"])
-            rk2.metric("Nomor Rekening", cfg_keu["no_rekening"])
-            rk3.metric("Atas Nama", cfg_keu["atas_nama"])
+            st.subheader("Rekening Tujuan Pembayaran")
+            render_kartu_rekening(cfg_keu)
 
         st.divider()
         df_keuangan = render_bagian_bukti_pembayaran(
@@ -3607,10 +3657,7 @@ elif menu_aktif == "Keuangan":
 
         with st.container(border=True):
             st.subheader("Rekening Tujuan Pembayaran")
-            rk1, rk2, rk3 = st.columns(3)
-            rk1.metric("Bank", cfg_keu["bank"])
-            rk2.metric("Nomor Rekening", cfg_keu["no_rekening"])
-            rk3.metric("Atas Nama", cfg_keu["atas_nama"])
+            render_kartu_rekening(cfg_keu)
 
         if daftar_nama_tutor:
             st.info(
