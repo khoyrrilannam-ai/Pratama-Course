@@ -355,7 +355,6 @@ def cari_file_foto_profil(profil_item: dict):
             if os.path.exists(p_cek) and os.path.isfile(p_cek):
                 return p_cek
 
-        # Pencocokan longgar berdasarkan kata kunci nama
         kunci_target = re.sub(r"[^a-z0-9]+", "", normalisasi_nama_kunci(nama_penuh))
         if kunci_target:
             for entri in os.listdir(folder):
@@ -379,11 +378,11 @@ def terapkan_tema_holographic():
         :root {
             --bg-base: #ECE8FF;
             --bg-grad: linear-gradient(125deg, #E0F2FE 0%, #EDE9FE 48%, #FCE7F3 100%);
-            --surface-card: rgba(255, 255, 255, 0.78);
-            --surface-card-hover: rgba(255, 255, 255, 0.90);
-            --surface-sidebar: linear-gradient(180deg, rgba(238, 246, 255, 0.92) 0%, rgba(243, 234, 255, 0.92) 54%, rgba(254, 235, 248, 0.92) 100%);
+            --surface-card: rgba(255, 255, 255, 0.80);
+            --surface-card-hover: rgba(255, 255, 255, 0.92);
+            --surface-sidebar: linear-gradient(180deg, rgba(238, 246, 255, 0.94) 0%, rgba(243, 234, 255, 0.94) 54%, rgba(254, 235, 248, 0.94) 100%);
             --surface-input: rgba(255, 255, 255, 0.92);
-            --surface-pill: rgba(255, 255, 255, 0.88);
+            --surface-pill: rgba(255, 255, 255, 0.90);
             --text-primary: #18203A;
             --text-secondary: #464E74;
             --text-heading: #232952;
@@ -398,11 +397,11 @@ def terapkan_tema_holographic():
             :root {
                 --bg-base: #121024;
                 --bg-grad: linear-gradient(130deg, #0F172A 0%, #1E1638 52%, #2A1229 100%);
-                --surface-card: rgba(24, 21, 48, 0.76);
-                --surface-card-hover: rgba(32, 28, 64, 0.88);
-                --surface-sidebar: linear-gradient(180deg, rgba(16, 20, 42, 0.94) 0%, rgba(26, 18, 52, 0.94) 55%, rgba(36, 16, 42, 0.94) 100%);
-                --surface-input: rgba(30, 27, 58, 0.90);
-                --surface-pill: rgba(35, 31, 68, 0.88);
+                --surface-card: rgba(24, 21, 48, 0.80);
+                --surface-card-hover: rgba(32, 28, 64, 0.90);
+                --surface-sidebar: linear-gradient(180deg, rgba(16, 20, 42, 0.95) 0%, rgba(26, 18, 52, 0.95) 55%, rgba(36, 16, 42, 0.95) 100%);
+                --surface-input: rgba(30, 27, 58, 0.92);
+                --surface-pill: rgba(35, 31, 68, 0.90);
                 --text-primary: #F3F4FF;
                 --text-secondary: #C7CBE8;
                 --text-heading: #FFFFFF;
@@ -435,6 +434,7 @@ def terapkan_tema_holographic():
             background-size: 160% 160%, 160% 160%, 160% 160%, 220% 220%;
             animation: holoShift 18s ease-in-out infinite;
             color: var(--text-primary);
+            overflow-x: clip;
         }
 
         .stApp::before {
@@ -451,6 +451,14 @@ def terapkan_tema_holographic():
             pointer-events: none;
         }
 
+        .main .block-container {
+            padding-top: 3.1rem !important;
+            padding-bottom: 3.5rem !important;
+            padding-left: 1.15rem !important;
+            padding-right: 1.15rem !important;
+            max-width: 100% !important;
+        }
+
         .stApp p,
         .stApp label,
         .stApp span,
@@ -459,11 +467,14 @@ def terapkan_tema_holographic():
         [data-testid="stMarkdownContainer"] p,
         [data-testid="stMarkdownContainer"] li {
             color: var(--text-primary);
+            overflow-wrap: anywhere;
+            word-break: break-word;
         }
 
         [data-testid="stCaptionContainer"],
         [data-testid="stCaptionContainer"] * {
             color: var(--text-secondary) !important;
+            overflow-wrap: anywhere;
         }
 
         [data-testid="stHeader"] {
@@ -489,8 +500,8 @@ def terapkan_tema_holographic():
             flex-wrap: wrap;
             justify-content: space-between;
             align-items: center;
-            gap: 12px;
-            padding: 14px 18px;
+            gap: 10px;
+            padding: 13px 16px;
             margin-bottom: 14px;
             border-radius: 18px;
             background: var(--surface-card);
@@ -500,16 +511,16 @@ def terapkan_tema_holographic():
         }
 
         .holo-hero-title {
-            font-size: 15px;
+            font-size: clamp(14px, 3.8vw, 16px);
             font-weight: 700;
             color: var(--text-heading) !important;
             margin: 0;
         }
 
         .holo-hero-sub {
-            font-size: 12.5px;
+            font-size: clamp(12px, 3.3vw, 13px);
             color: var(--text-secondary) !important;
-            margin: 2px 0 0 0;
+            margin: 3px 0 0 0;
         }
 
         .holo-welcome {
@@ -536,7 +547,7 @@ def terapkan_tema_holographic():
 
         .rek-grid {
             display: grid;
-            grid-template-columns: repeat(auto-fit, minmax(175px, 1fr));
+            grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
             gap: 10px;
             margin-top: 8px;
         }
@@ -555,7 +566,7 @@ def terapkan_tema_holographic():
         }
 
         .rek-value {
-            font-size: 16px;
+            font-size: clamp(14px, 3.8vw, 16px);
             font-weight: 750;
             color: var(--text-heading) !important;
             margin: 0;
@@ -573,6 +584,8 @@ def terapkan_tema_holographic():
             color: var(--text-accent) !important;
             border: 1px solid var(--border-soft);
             margin-bottom: 8px;
+            max-width: 100%;
+            overflow-wrap: anywhere;
         }
 
         .profile-meta-box {
@@ -612,20 +625,23 @@ def terapkan_tema_holographic():
             background: var(--surface-pill);
             color: var(--text-primary) !important;
             border: 1px solid var(--border-soft);
+            max-width: 100%;
+            overflow-wrap: anywhere;
         }
 
         .profile-exp-item {
             font-size: 13px;
             line-height: 1.48;
-            padding: 5px 10px;
+            padding: 6px 10px;
             margin-bottom: 5px;
             border-radius: 10px;
             background: var(--surface-pill);
             border-left: 3px solid #7C3AED;
+            overflow-wrap: anywhere;
         }
 
         .profile-foto-placeholder {
-            height: 250px;
+            min-height: 220px;
             border-radius: 16px;
             border: 1px dashed var(--border-strong);
             background: var(--surface-pill);
@@ -643,11 +659,23 @@ def terapkan_tema_holographic():
             -webkit-text-fill-color: transparent;
             font-weight: 750 !important;
             letter-spacing: -0.02em;
+            font-size: clamp(1.45rem, 5.2vw, 2.25rem) !important;
+            line-height: 1.22 !important;
+            overflow-wrap: anywhere;
         }
 
         h2, h3 {
             color: var(--text-heading) !important;
             font-weight: 650 !important;
+            overflow-wrap: anywhere;
+        }
+
+        h2 {
+            font-size: clamp(1.2rem, 4.4vw, 1.65rem) !important;
+        }
+
+        h3 {
+            font-size: clamp(1.05rem, 3.9vw, 1.3rem) !important;
         }
 
         [data-testid="stVerticalBlockBorderWrapper"] {
@@ -657,6 +685,7 @@ def terapkan_tema_holographic():
             border-radius: 18px !important;
             box-shadow: var(--shadow-soft);
             transition: transform 0.18s ease, box-shadow 0.18s ease, border-color 0.18s ease;
+            overflow: hidden;
         }
 
         [data-testid="stVerticalBlockBorderWrapper"]:hover {
@@ -669,9 +698,11 @@ def terapkan_tema_holographic():
             background: var(--surface-pill);
             border: 1px solid var(--border-soft);
             border-radius: 16px;
-            padding: 12px 14px;
+            padding: 11px 13px;
             box-shadow: var(--shadow-soft);
             transition: transform 0.16s ease, box-shadow 0.16s ease;
+            min-width: 0;
+            height: 100%;
         }
 
         [data-testid="stMetric"]:hover {
@@ -681,12 +712,28 @@ def terapkan_tema_holographic():
         [data-testid="stMetricLabel"],
         [data-testid="stMetricLabel"] * {
             color: var(--text-secondary) !important;
+            white-space: normal !important;
+            overflow-wrap: anywhere !important;
+            font-size: clamp(0.78rem, 3.1vw, 0.92rem) !important;
         }
 
         [data-testid="stMetricValue"],
         [data-testid="stMetricValue"] * {
             color: var(--text-heading) !important;
             font-weight: 750 !important;
+            white-space: normal !important;
+            overflow-wrap: anywhere !important;
+            word-break: break-word !important;
+            text-overflow: clip !important;
+            overflow: visible !important;
+            font-size: clamp(1.02rem, 4.1vw, 1.48rem) !important;
+            line-height: 1.25 !important;
+        }
+
+        [data-testid="stImage"] img {
+            border-radius: 14px;
+            max-width: 100% !important;
+            height: auto !important;
         }
 
         .stButton > button[kind="primary"],
@@ -776,6 +823,30 @@ def terapkan_tema_holographic():
         hr {
             border-color: var(--border-soft) !important;
         }
+
+        @media (max-width: 768px) {
+            .main .block-container {
+                padding-top: 2.9rem !important;
+                padding-bottom: 4.5rem !important;
+                padding-left: 0.75rem !important;
+                padding-right: 0.75rem !important;
+            }
+
+            [data-testid="stHorizontalBlock"] {
+                flex-wrap: wrap !important;
+                gap: 10px !important;
+            }
+
+            [data-testid="stHorizontalBlock"] > [data-testid="stColumn"] {
+                flex: 1 1 100% !important;
+                width: 100% !important;
+                min-width: 100% !important;
+            }
+
+            .profile-foto-placeholder {
+                min-height: 185px;
+            }
+        }
         </style>
         """,
         unsafe_allow_html=True,
@@ -808,7 +879,7 @@ def render_kartu_rekening(cfg: dict):
 
 
 def render_kartu_profil_anggota(nomor_urut: int, profil_item: dict):
-    """Menampilkan kartu foto dan biodata lengkap satu anggota tim."""
+    """Menampilkan kartu foto dan biodata lengkap satu anggota tim secara responsif."""
     foto_path = cari_file_foto_profil(profil_item)
     chips_html = "".join(
         f'<span class="profile-chip">✦ {kh}</span>'
@@ -820,7 +891,7 @@ def render_kartu_profil_anggota(nomor_urut: int, profil_item: dict):
     )
 
     with st.container(border=True):
-        col_foto, col_bio = st.columns([0.92, 1.58], gap="large")
+        col_foto, col_bio = st.columns([0.95, 1.55], gap="medium")
         with col_foto:
             if foto_path and os.path.exists(foto_path):
                 st.image(
@@ -2627,11 +2698,11 @@ if "gps_lat" in q_params and "gps_lon" in q_params:
         pass
 
 if not st.session_state.logged_in:
-    _, col_awal, _ = st.columns([0.45, 2.1, 0.45])
+    _, col_awal, _ = st.columns([0.2, 2.6, 0.2])
     with col_awal:
         with st.container(border=True):
             if os.path.exists(LOGO_PATH):
-                st.image(LOGO_PATH, width=120)
+                st.image(LOGO_PATH, width=110)
             st.title("Pratama Course")
 
             st.markdown(
