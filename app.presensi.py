@@ -757,6 +757,103 @@ def simpan_keuangan_tutor(data: dict):
     simpan_json_aman(KEUANGAN_TUTOR_PATH, data)
 
 
+def hapus_database_siswa_les(folder_db: str = FOTO_DB_DIR) -> dict:
+    """Menghapus database foto wajah 'Siswa Les' dan data terkait siswa (menjaga akun Tutor tetap utuh)."""
+    os.makedirs(folder_db, exist_ok=True)
+    os.makedirs(DAFTAR_DIRI_FOTO_DIR, exist_ok=True)
+    os.makedirs(BUKTI_BAYAR_DIR, exist_ok=True)
+
+    jumlah_item_dihapus = 0
+    kunci_siswa_dihapus = set()
+
+    for entri in os.listdir(folder_db):
+        penuh = os.path.join(folder_db, entri)
+        nama_entri = " ".join(entri.replace("_", " ").split()).strip() if os.path.isdir(penuh) else ekstrak_nama_dari_item(entri)
+        if nama_entri:
+            kunci_siswa_dihapus.add(normalisasi_nama_kunci(nama_entri))
+        if os.path.isdir(penuh):
+            shutil.rmtree(penuh, ignore_errors=True)
+            jumlah_item_dihapus += 1
+        elif os.path.isfile(penuh):
+            try:
+                os.remove(penuh)
+                jumlah_item_dihapus += 1
+            except OSError:
+                pass
+
+    db_dd = muat_db_daftar_diri()
+    db_dd_baru = {}
+    for k_dd, v_dd in db_dd.items():
+        kls_dd = str(v_dd.get("jenis_kelas", "Reguler")).strip()
+        if kls_dd == "Tutor":
+            db_dd_baru[k_dd] = v_dd
+        else:
+            kunci_siswa_dihapus.add(normalisasi_nama_kunci(k_dd))
+            foto_dd = str(v_dd.get("foto_path", "")).strip()
+            if foto_dd and os.path.exists(foto_dd) and os.path.isfile(foto_dd):
+                try:
+                    os.remove(foto_dd)
+                except OSError:
+                    pass
+    simpan_db_daftar_diri(db_dd_baru)
+
+    for f_dd in os.listdir(DAFTAR_DIRI_FOTO_DIR):
+        p_dd = os.path.join(DAFTAR_DIRI_FOTO_DIR, f_dd)
+        if os.path.isfile(p_dd):
+            nm_f = normalisasi_nama_kunci(ekstrak_nama_dari_item(f_dd))
+            if not kunci_siswa_dihapus or nm_f in kunci_siswa_dihapus:
+                try:
+                    os.remove(p_dd)
+                except OSError:
+                    pass
+
+    riwayat_reg = muat_pendaftaran_siswa()
+    for item_r in riwayat_reg:
+        if isinstance(item_r, dict) and item_r.get("nama_lengkap"):
+            kunci_siswa_dihapus.add(normalisasi_nama_kunci(item_r["nama_lengkap"]))
+    simpan_pendaftaran_siswa([])
+
+    kontak_db = muat_kontak_ortu()
+    kontak_baru = {
+        k_o: v_o for k_o, v_o in kontak_db.items()
+        if normalisasi_nama_kunci(k_o) not in kunci_siswa_dihapus
+    }
+    simpan_kontak_ortu(kontak_baru)
+
+    raport_db = muat_e_raport()
+    raport_baru = [
+        r for r in raport_db
+        if not (isinstance(r, dict) and normalisasi_nama_kunci(r.get("nama_lengkap", "")) in kunci_siswa_dihapus)
+    ]
+    simpan_e_raport(raport_baru)
+
+    if os.path.exists(KEUANGAN_CSV_PATH):
+        try:
+            df_k_old = pd.read_csv(KEUANGAN_CSV_PATH, dtype=str)
+            df_k_clean = bersihkan_df_keuangan(df_k_old)
+            if not df_k_clean.empty and kunci_siswa_dihapus:
+                mask_hapus_k = df_k_clean["Nama Anak"].apply(normalisasi_nama_kunci).isin(kunci_siswa_dihapus)
+                for _, r_del in df_k_clean[mask_hapus_k].iterrows():
+                    nf_b = str(r_del.get("Bukti Pembayaran", "")).strip()
+                    pb_b = os.path.join(BUKTI_BAYAR_DIR, os.path.basename(nf_b))
+                    if nf_b and os.path.exists(pb_b) and os.path.isfile(pb_b):
+                        try:
+                            os.remove(pb_b)
+                        except OSError:
+                            pass
+                df_k_sisa = df_k_clean[~mask_hapus_k].reset_index(drop=True)
+                df_k_sisa.to_csv(KEUANGAN_CSV_PATH, index=False)
+            elif not kunci_siswa_dihapus:
+                pd.DataFrame(columns=KOLOM_KEUANGAN_SIMPAN).to_csv(KEUANGAN_CSV_PATH, index=False)
+        except Exception:
+            pass
+
+    return {
+        "jumlah_item_dihapus": jumlah_item_dihapus,
+        "jumlah_siswa_terkait": len(kunci_siswa_dihapus),
+    }
+
+
 def profil_default_tutor(nama_tutor: str) -> dict:
     return {
         "nama_tutor": nama_tutor,
@@ -1689,10 +1786,10 @@ class ERaportPDF(FPDF):
         self.cell(w_teks, 5.5, teks_aman_pdf("Laporan Penilaian & Perkembangan Belajar Siswa"), border=0, align="L")
 
         self.set_text_color(30, 30, 30)
-        self.set_y(top_y + box_h + 5.5)
+        self.set_y(top_y + box_h + 4.5)
 
     def footer(self):
-        self.set_y(-12)
+        self.set_y(-11)
         self.set_font("Helvetica", "I", 8)
         self.set_text_color(115, 125, 140)
         self.cell(
@@ -1864,37 +1961,42 @@ def buat_pdf_e_raport(raport: dict) -> bytes:
         ttd_bersih = siapkan_gambar_ttd_bersih(TTD_PATH, tmp_dir)
 
         pdf = ERaportPDF(logo_path=LOGO_PATH, orientation="P", unit="mm", format="A4")
-        pdf.set_margins(left=14, top=14, right=14)
-        pdf.set_auto_page_break(auto=True, margin=16)
+        pdf.set_margins(left=14, top=12, right=14)
+        pdf.set_auto_page_break(auto=True, margin=13)
         pdf.add_page()
 
         w_eff = max(80.0, float(pdf.w - pdf.l_margin - pdf.r_margin))
 
         def banner_bagian(judul_bagian: str):
-            pdf.ln(2.5)
+            pdf.set_x(pdf.l_margin)
+            pdf.ln(1.8)
             pdf.set_x(pdf.l_margin)
             pdf.set_fill_color(28, 66, 128)
             pdf.set_text_color(255, 255, 255)
-            pdf.set_font("Helvetica", "B", 9.5)
-            pdf.cell(w_eff, 7.2, teks_aman_pdf(f"  {judul_bagian}"), border=0, align="L", fill=True)
+            pdf.set_font("Helvetica", "B", 9.2)
+            pdf.cell(w_eff, 6.4, teks_aman_pdf(f"  {judul_bagian}"), ln=True, align="L", fill=True)
+
             pdf.set_x(pdf.l_margin)
             pdf.set_fill_color(218, 165, 32)
-            pdf.cell(w_eff, 0.8, "", border=0, fill=True)
+            pdf.cell(w_eff, 0.7, "", ln=True, fill=True)
+
             pdf.set_text_color(25, 25, 25)
-            pdf.ln(2.5)
+            pdf.set_x(pdf.l_margin)
+            pdf.ln(1.5)
 
         def baris_label_nilai(label: str, nilai: str):
             pdf.set_x(pdf.l_margin)
-            pdf.set_font("Helvetica", "B", 9.2)
+            pdf.set_font("Helvetica", "B", 8.8)
             pdf.set_text_color(28, 56, 104)
-            pdf.cell(w_eff, 5.2, teks_aman_pdf(label), ln=True)
+            pdf.cell(w_eff, 4.6, teks_aman_pdf(label), ln=True)
 
             pdf.set_x(pdf.l_margin)
-            pdf.set_font("Helvetica", "", 9.2)
+            pdf.set_font("Helvetica", "", 8.8)
             pdf.set_text_color(30, 30, 30)
             bersih = teks_aman_pdf(nilai if str(nilai or "").strip() else "-")
-            pdf.multi_cell(w_eff, 5.0, bersih)
-            pdf.ln(1.8)
+            pdf.multi_cell(w_eff, 4.4, bersih)
+            pdf.set_x(pdf.l_margin)
+            pdf.ln(1.2)
 
         banner_bagian("Bagian A - IDENTITAS")
         identitas_rows = [
@@ -1909,17 +2011,17 @@ def buat_pdf_e_raport(raport: dict) -> bytes:
         for idx_i, (lbl, val) in enumerate(identitas_rows):
             bg_val = (249, 251, 255) if idx_i % 2 == 0 else (255, 255, 255)
             pdf.set_x(pdf.l_margin)
-            pdf.set_font("Helvetica", "B", 9)
+            pdf.set_font("Helvetica", "B", 8.6)
             pdf.set_fill_color(236, 242, 251)
             pdf.set_text_color(25, 45, 80)
-            pdf.cell(w_lbl, 6.8, teks_aman_pdf(f" {lbl}"), border=1, align="L", fill=True)
+            pdf.cell(w_lbl, 6.0, teks_aman_pdf(f" {lbl}"), border=1, align="L", fill=True)
 
-            pdf.set_font("Helvetica", "", 9)
+            pdf.set_font("Helvetica", "", 8.6)
             pdf.set_fill_color(*bg_val)
             pdf.set_text_color(25, 25, 25)
-            pdf.cell(w_val, 6.8, teks_aman_pdf(f" {val}")[:72], border=1, align="L", fill=True)
-            pdf.ln(6.8)
-        pdf.ln(2)
+            pdf.cell(w_val, 6.0, teks_aman_pdf(f" {val}")[:75], border=1, ln=True, align="L", fill=True)
+        pdf.set_x(pdf.l_margin)
+        pdf.ln(1.2)
 
         banner_bagian("Bagian B - LAPORAN UTAMA")
         baris_label_nilai("Kehadiran Bulan Ini", raport.get("kehadiran_bulan_ini", "-"))
@@ -1941,25 +2043,25 @@ def buat_pdf_e_raport(raport: dict) -> bytes:
 
         banner_bagian("Bagian D - PENILAIAN NUMERIK")
         pdf.set_x(pdf.l_margin)
-        pdf.set_font("Helvetica", "I", 8.3)
+        pdf.set_font("Helvetica", "I", 8.0)
         pdf.set_text_color(75, 85, 100)
         pdf.multi_cell(
             w_eff,
-            4.8,
+            4.2,
             teks_aman_pdf("Skala: 1 = Belum Faham | 2 = Belum Bisa | 3 = Bisa | 4 = Sangat Bisa")
         )
-        pdf.ln(1.5)
+        pdf.set_x(pdf.l_margin)
+        pdf.ln(1.2)
 
-        w_mapel = w_eff - 58.0
-        w_skor = 58.0
+        w_mapel = w_eff - 56.0
+        w_skor = 56.0
         pdf.set_draw_color(205, 215, 232)
         pdf.set_x(pdf.l_margin)
         pdf.set_fill_color(222, 232, 248)
         pdf.set_text_color(20, 38, 70)
-        pdf.set_font("Helvetica", "B", 8.8)
-        pdf.cell(w_mapel, 6.8, teks_aman_pdf(" Mata Pelajaran / Aspek"), border=1, align="L", fill=True)
-        pdf.cell(w_skor, 6.8, teks_aman_pdf("Penilaian"), border=1, align="C", fill=True)
-        pdf.ln(6.8)
+        pdf.set_font("Helvetica", "B", 8.5)
+        pdf.cell(w_mapel, 6.0, teks_aman_pdf(" Mata Pelajaran / Aspek"), border=1, align="L", fill=True)
+        pdf.cell(w_skor, 6.0, teks_aman_pdf("Penilaian"), border=1, ln=True, align="C", fill=True)
 
         numerik = raport.get("penilaian_numerik", {})
         for idx_m, mapel_label in enumerate([
@@ -1973,54 +2075,55 @@ def buat_pdf_e_raport(raport: dict) -> bytes:
             bg_m = (250, 252, 255) if idx_m % 2 == 0 else (255, 255, 255)
 
             pdf.set_x(pdf.l_margin)
-            pdf.set_font("Helvetica", "", 8.8)
+            pdf.set_font("Helvetica", "", 8.5)
             pdf.set_fill_color(*bg_m)
             pdf.set_text_color(25, 25, 25)
-            pdf.cell(w_mapel, 6.8, teks_aman_pdf(f" {mapel_label}"), border=1, align="L", fill=True)
+            pdf.cell(w_mapel, 6.0, teks_aman_pdf(f" {mapel_label}"), border=1, align="L", fill=True)
 
-            pdf.set_font("Helvetica", "B", 8.8)
-            pdf.cell(w_skor, 6.8, teks_aman_pdf(ket_m), border=1, align="C", fill=True)
-            pdf.ln(6.8)
+            pdf.set_font("Helvetica", "B", 8.5)
+            pdf.cell(w_skor, 6.0, teks_aman_pdf(ket_m), border=1, ln=True, align="C", fill=True)
 
-        pdf.ln(2)
+        pdf.set_x(pdf.l_margin)
+        pdf.ln(1.5)
         pdf.set_x(pdf.l_margin)
         pdf.set_fill_color(230, 244, 236)
         pdf.set_draw_color(120, 175, 140)
         pdf.set_text_color(20, 74, 42)
-        pdf.set_font("Helvetica", "B", 9.8)
+        pdf.set_font("Helvetica", "B", 9.2)
         predikat_teks = teks_aman_pdf(f" Nilai/Predikat Bulan Ini: {raport.get('predikat_bulan_ini', '-')}")
-        pdf.cell(w_eff, 8.0, predikat_teks, border=1, align="L", fill=True)
-        pdf.ln(11)
+        pdf.cell(w_eff, 7.0, predikat_teks, border=1, ln=True, align="L", fill=True)
+        pdf.ln(3.0)
 
         tgl_ttd_indo = format_tanggal_indonesia(raport.get("tanggal", ""))
-        w_ttd_box = 86.0
+        w_ttd_box = 84.0
         x_ttd = pdf.l_margin + w_eff - w_ttd_box
 
-        if pdf.get_y() + 42.0 > (pdf.h - pdf.b_margin):
+        # Cek apakah blok tanda tangan (~32 mm) masih muat di halaman saat ini
+        if pdf.get_y() + 32.0 > (pdf.h - pdf.b_margin):
             pdf.add_page()
 
-        y_ttd = pdf.get_y() + 1.0
+        y_ttd = pdf.get_y()
         pdf.set_text_color(25, 35, 50)
 
         pdf.set_xy(x_ttd, y_ttd)
-        pdf.set_font("Helvetica", "", 9.2)
-        pdf.cell(w_ttd_box, 5.2, teks_aman_pdf(f"Terbanggi Besar, {tgl_ttd_indo}"), border=0, align="C")
+        pdf.set_font("Helvetica", "", 8.8)
+        pdf.cell(w_ttd_box, 4.6, teks_aman_pdf(f"Terbanggi Besar, {tgl_ttd_indo}"), border=0, align="C")
 
-        pdf.set_xy(x_ttd, y_ttd + 5.2)
-        pdf.set_font("Helvetica", "", 9.0)
-        pdf.cell(w_ttd_box, 5.0, teks_aman_pdf("Tanda tangan"), border=0, align="C")
+        pdf.set_xy(x_ttd, y_ttd + 4.6)
+        pdf.set_font("Helvetica", "", 8.6)
+        pdf.cell(w_ttd_box, 4.5, teks_aman_pdf("Tanda tangan"), border=0, align="C")
 
-        y_img_ttd = y_ttd + 10.8
+        y_img_ttd = y_ttd + 9.4
         if ttd_bersih and os.path.exists(ttd_bersih):
             try:
-                pdf.image(ttd_bersih, x=x_ttd + 18.0, y=y_img_ttd, w=50.0, h=15.0)
+                pdf.image(ttd_bersih, x=x_ttd + 19.0, y=y_img_ttd, w=46.0, h=13.0)
             except Exception:
                 pass
 
-        y_nama_ttd = y_img_ttd + 16.2
+        y_nama_ttd = y_img_ttd + 13.8
         pdf.set_xy(x_ttd, y_nama_ttd)
-        pdf.set_font("Helvetica", "BU", 9.5)
-        pdf.cell(w_ttd_box, 5.5, teks_aman_pdf("Adi Putra Pratama, A. P. Par"), border=0, align="C")
+        pdf.set_font("Helvetica", "BU", 9.0)
+        pdf.cell(w_ttd_box, 5.0, teks_aman_pdf("Adi Putra Pratama, A. P. Par"), border=0, align="C")
 
         out = pdf.output()
         if isinstance(out, (bytes, bytearray)):
@@ -3142,7 +3245,32 @@ elif menu_aktif == "Daftar Diri":
 
     with col_db_reset:
         if role_aktif == "Administrator":
-            st.subheader("Reset Database")
+            st.subheader("Hapus Database Siswa Les")
+            st.caption("Menghapus data wajah di **Siswa Les** beserta data siswa terkait (akun **Tutor** tetap dipertahankan).")
+            konfirmasi_hapus_siswa = st.checkbox(
+                "Saya yakin ingin menghapus database yang terhubung ke Siswa Les",
+                key="chk_hapus_db_siswa_les"
+            )
+            if st.button(
+                "Hapus Database Siswa Les",
+                type="primary",
+                disabled=not konfirmasi_hapus_siswa,
+                key="btn_hapus_db_siswa_les"
+            ):
+                hasil_hapus = hapus_database_siswa_les(FOTO_DB_DIR)
+                st.session_state.versi_db += 1
+                st.session_state.last_result = None
+                st.session_state.last_hash = None
+                st.session_state.pendaftaran_sukses = None
+                st.cache_resource.clear()
+                st.success(
+                    f"Database **Siswa Les** berhasil dihapus ({hasil_hapus['jumlah_item_dihapus']} item folder/file wajah, "
+                    f"{hasil_hapus['jumlah_siswa_terkait']} entri siswa terkait dibersihkan)."
+                )
+                st.rerun()
+
+            st.divider()
+            st.subheader("Reset Seluruh Database")
             konfirmasi_reset = st.checkbox("Saya yakin ingin menghapus seluruh database wajah")
             if st.button("Reset Database", type="secondary", disabled=not konfirmasi_reset):
                 reset_seluruh_database(FOTO_DB_DIR)
