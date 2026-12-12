@@ -4,3 +4,4 @@ pandas
 fpdf2
 pillow
 numpy
+openpyxl
