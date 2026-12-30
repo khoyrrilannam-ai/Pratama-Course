@@ -3944,6 +3944,52 @@ elif menu_aktif == "Daftar Diri":
                                     st.info(f"Pendaftaran **{nama_p}** telah ditolak.")
                                     st.rerun()
         st.divider()
+        st.subheader("Download Daftar Siswa (Pendaftaran Siswa Baru)")
+        semua_pendaftar = muat_pendaftaran_siswa()
+        if not semua_pendaftar:
+            st.info("Belum ada data di formulir Daftar Menjadi Siswa Pratama Course.")
+        else:
+            filter_status_dl = st.selectbox(
+                "Filter Status Pendaftaran",
+                options=["Semua Status", "Disetujui", "Menunggu Verifikasi", "Ditolak"],
+                index=0,
+                key="filter_status_dl_siswa"
+            )
+            if filter_status_dl == "Semua Status":
+                data_dl_siswa = semua_pendaftar
+            else:
+                data_dl_siswa = [
+                    r for r in semua_pendaftar
+                    if isinstance(r, dict) and r.get("status", "Menunggu Verifikasi") == filter_status_dl
+                ]
+
+            st.caption(f"Total data siap diunduh: **{len(data_dl_siswa)} siswa**")
+            tgl_dl_s = waktu_wib_sekarang().strftime("%Y-%m-%d")
+
+            col_dl_s1, col_dl_s2 = st.columns(2)
+            with col_dl_s1:
+                excel_siswa_bytes = buat_excel_daftar_siswa(data_dl_siswa)
+                st.download_button(
+                    label="Download Daftar Siswa (.xlsx)",
+                    data=excel_siswa_bytes,
+                    file_name=f"Daftar_Siswa_Pratama_Course_{tgl_dl_s}.xlsx",
+                    mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                    type="secondary",
+                    width="stretch",
+                    key="btn_dl_daftar_siswa_xlsx"
+                )
+            with col_dl_s2:
+                pdf_siswa_bytes = buat_pdf_daftar_siswa(data_dl_siswa)
+                st.download_button(
+                    label="Download Daftar Siswa (.pdf)",
+                    data=pdf_siswa_bytes,
+                    file_name=f"Daftar_Siswa_Pratama_Course_{tgl_dl_s}.pdf",
+                    mime="application/pdf",
+                    type="primary",
+                    width="stretch",
+                    key="btn_dl_daftar_siswa_pdf"
+                )
+        st.divider()
 
     col_d1, col_d2 = st.columns([1.05, 1.25], gap="large")
     with col_d1:
