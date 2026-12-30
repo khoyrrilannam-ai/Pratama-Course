@@ -155,6 +155,78 @@ os.makedirs(LOG_DIR, exist_ok=True)
 os.makedirs(DAFTAR_DIRI_FOTO_DIR, exist_ok=True)
 os.makedirs(BUKTI_BAYAR_DIR, exist_ok=True)
 
+# === SINKRONISASI GOOGLE DRIVE ===
+GDRIVE_FOLDER_ID = "1v1rKD14lriV3MLraBEmWdbTyGKRKF2cK"
+
+
+def get_gdrive_service():
+    try:
+        from google.oauth2 import service_account
+        from googleapiclient.discovery import build
+        if "gcp_service_account" in st.secrets:
+            creds = service_account.Credentials.from_service_account_info(
+                dict(st.secrets["gcp_service_account"]),
+                scopes=["https://www.googleapis.com/auth/drive"],
+            )
+            return build("drive", "v3", credentials=creds, cache_discovery=False)
+    except Exception:
+        pass
+    return None
+
+
+def gdrive_upload_file(local_path: str, remote_name: str = None, folder_id: str = None):
+    service = get_gdrive_service()
+    if service is None or not os.path.exists(local_path):
+        return False
+    target_folder = folder_id or st.secrets.get("gdrive", {}).get("folder_id", GDRIVE_FOLDER_ID)
+    nama_file = remote_name or os.path.basename(local_path)
+    try:
+        from googleapiclient.http import MediaFileUpload
+        q = f"name = '{nama_file}' and '{target_folder}' in parents and trashed = false"
+        res = service.files().list(q=q, fields="files(id, name)", pageSize=5).execute()
+        files = res.get("files", [])
+        media = MediaFileUpload(local_path, resumable=True)
+        if files:
+            service.files().update(fileId=files[0]["id"], media_body=media).execute()
+        else:
+            meta = {"name": nama_file, "parents": [target_folder]}
+            service.files().create(body=meta, media_body=media, fields="id").execute()
+        return True
+    except Exception:
+        return False
+
+
+def gdrive_download_semua(target_dir: str = LOG_DIR, folder_id: str = None):
+    service = get_gdrive_service()
+    if service is None:
+        return 0
+    target_folder = folder_id or st.secrets.get("gdrive", {}).get("folder_id", GDRIVE_FOLDER_ID)
+    os.makedirs(target_dir, exist_ok=True)
+    jumlah = 0
+    try:
+        from googleapiclient.http import MediaIoBaseDownload
+        q = f"'{target_folder}' in parents and trashed = false and mimeType != 'application/vnd.google-apps.folder'"
+        res = service.files().list(q=q, fields="files(id, name)", pageSize=100).execute()
+        for f in res.get("files", []):
+            file_id = f["id"]
+            file_name = f["name"]
+            out_path = os.path.join(target_dir, file_name)
+            req = service.files().get_media(fileId=file_id)
+            with open(out_path, "wb") as fh:
+                downloader = MediaIoBaseDownload(fh, req)
+                done = False
+                while not done:
+                    _, done = downloader.next_chunk()
+            jumlah += 1
+    except Exception:
+        pass
+    return jumlah
+
+
+if "gdrive_synced_awal" not in st.session_state:
+    st.session_state.gdrive_synced_awal = True
+    gdrive_download_semua(LOG_DIR)
+
 PASSWORD_ROLE = {
     "Siswa": "1234",
     "Administrator": "040424",
@@ -296,6 +368,7 @@ def muat_json_aman(path_file: str, default_val):
 def simpan_json_aman(path_file: str, data):
     with open(path_file, "w", encoding="utf-8") as f:
         json.dump(data, f, indent=2, ensure_ascii=False)
+    gdrive_upload_file(path_file)
 
 
 def hash_password_tutor(password_polos: str, salt: str) -> str:
@@ -1226,8 +1299,10 @@ def hapus_database_siswa_les(folder_db: str = FOTO_DB_DIR) -> dict:
                             pass
                 df_k_sisa = df_k_clean[~mask_hapus_k].reset_index(drop=True)
                 df_k_sisa.to_csv(KEUANGAN_CSV_PATH, index=False)
+                gdrive_upload_file(KEUANGAN_CSV_PATH)
             elif not kunci_siswa_dihapus:
                 pd.DataFrame(columns=KOLOM_KEUANGAN_SIMPAN).to_csv(KEUANGAN_CSV_PATH, index=False)
+                gdrive_upload_file(KEUANGAN_CSV_PATH)
         except Exception:
             pass
 
@@ -1959,7 +2034,7 @@ def cocokkan_wajah(
 
 
 def tulis_csv_aman(df: pd.DataFrame, path_csv: str):
-    """Menulis DataFrame ke CSV secara aman (backup otomatis + atomic write)."""
+    """Menulis DataFrame ke CSV secara aman (backup otomatis + atomic write + upload Google Drive)."""
     folder = os.path.dirname(path_csv)
     if folder:
         os.makedirs(folder, exist_ok=True)
@@ -1973,6 +2048,7 @@ def tulis_csv_aman(df: pd.DataFrame, path_csv: str):
     tmp_path = path_csv + ".tmp"
     df.to_csv(tmp_path, index=False, encoding="utf-8")
     os.replace(tmp_path, path_csv)
+    gdrive_upload_file(path_csv)
 
 
 def muat_rekap_presensi_aman() -> pd.DataFrame:
@@ -2028,6 +2104,7 @@ def simpan_presensi(
 
     with open(path_bukti, "wb") as f:
         f.write(raw_bytes)
+    gdrive_upload_file(path_bukti)
 
     baris_baru = pd.DataFrame([{
         "Tanggal": tgl_str,
@@ -2651,6 +2728,7 @@ def render_bagian_bukti_pembayaran(
 
                 with open(path_file_bukti, "wb") as f:
                     f.write(file_bukti.getvalue())
+                gdrive_upload_file(path_file_bukti)
 
                 baris_bayar = pd.DataFrame([{
                     "Nama Anak": anak_pilih_byr,
@@ -2664,6 +2742,7 @@ def render_bagian_bukti_pembayaran(
                 df_keuangan = pd.concat([df_keuangan, baris_bayar], ignore_index=True)
                 df_keuangan = bersihkan_df_keuangan(df_keuangan)
                 df_keuangan.to_csv(KEUANGAN_CSV_PATH, index=False)
+                gdrive_upload_file(KEUANGAN_CSV_PATH)
                 st.success(
                     f"Bukti pembayaran **{anak_pilih_byr}** ({now_wib.strftime('%Y-%m-%d')}) berhasil disimpan."
                 )
@@ -2709,6 +2788,7 @@ def render_bagian_bukti_pembayaran(
                                         pass
                                 df_keuangan = df_keuangan.drop(index=idx_k).reset_index(drop=True)
                                 df_keuangan.to_csv(KEUANGAN_CSV_PATH, index=False)
+                                gdrive_upload_file(KEUANGAN_CSV_PATH)
                                 st.success("Data bukti pembayaran dihapus.")
                                 st.rerun()
 
@@ -2995,6 +3075,7 @@ if not st.session_state.logged_in:
                         path_file_bukti = os.path.join(BUKTI_BAYAR_DIR, nama_file_bukti)
                         with open(path_file_bukti, "wb") as f:
                             f.write(bukti_adm_baru.getvalue())
+                        gdrive_upload_file(path_file_bukti)
 
                         kontak_db = muat_kontak_ortu()
                         kontak_db[nama_bersih] = {
@@ -3030,6 +3111,7 @@ if not st.session_state.logged_in:
                         df_keu_reg = pd.concat([df_keu_reg, baris_keu_reg], ignore_index=True)
                         df_keu_reg = bersihkan_df_keuangan(df_keu_reg)
                         df_keu_reg.to_csv(KEUANGAN_CSV_PATH, index=False)
+                        gdrive_upload_file(KEUANGAN_CSV_PATH)
 
                         kode_akses_siswa = PASSWORD_ROLE["Siswa"]
                         riwayat_daftar = muat_pendaftaran_siswa()
@@ -3661,10 +3743,12 @@ elif menu_aktif == "Daftar Diri":
                     path_simpan = os.path.join(folder_siswa, f"{nama_aman}_{stamp_scan}.jpg")
                     with open(path_simpan, "wb") as f:
                         f.write(raw_daftar)
+                    gdrive_upload_file(path_simpan)
 
                     path_foto_dd = os.path.join(DAFTAR_DIRI_FOTO_DIR, f"{nama_aman}_{stamp_scan}.jpg")
                     with open(path_foto_dd, "wb") as f:
                         f.write(raw_daftar)
+                    gdrive_upload_file(path_foto_dd)
 
                     db_dd = muat_db_daftar_diri()
                     db_dd[nama_aman] = {
@@ -4159,6 +4243,7 @@ elif menu_aktif == "Keuangan":
 
                         with open(path_file_bukti, "wb") as f:
                             f.write(file_bukti.getvalue())
+                        gdrive_upload_file(path_file_bukti)
 
                         baris_bayar = pd.DataFrame([{
                             "Nama Anak": anak_pilih_byr,
@@ -4172,6 +4257,7 @@ elif menu_aktif == "Keuangan":
                         df_keuangan = pd.concat([df_keuangan, baris_bayar], ignore_index=True)
                         df_keuangan = bersihkan_df_keuangan(df_keuangan)
                         df_keuangan.to_csv(KEUANGAN_CSV_PATH, index=False)
+                        gdrive_upload_file(KEUANGAN_CSV_PATH)
                         st.success(
                             f"Bukti pembayaran **{anak_pilih_byr}** ({now_wib.strftime('%Y-%m-%d')}) tersimpan — "
                             "otomatis dipindahkan ke daftar Sudah Bayar dan dikeluarkan dari Daftar Tagihan."
@@ -4305,6 +4391,7 @@ elif menu_aktif == "Keuangan":
                                         pass
                             df_keuangan = df_keuangan[~mask_anak].reset_index(drop=True)
                             df_keuangan.to_csv(KEUANGAN_CSV_PATH, index=False)
+                            gdrive_upload_file(KEUANGAN_CSV_PATH)
                             st.success(f"**{nama_sb}** dikembalikan ke Daftar Tagihan.")
                             st.rerun()
 
@@ -4369,6 +4456,7 @@ elif menu_aktif == "Keuangan":
                                         pass
                                 df_keuangan = df_keuangan.drop(index=idx_k).reset_index(drop=True)
                                 df_keuangan.to_csv(KEUANGAN_CSV_PATH, index=False)
+                                gdrive_upload_file(KEUANGAN_CSV_PATH)
                                 st.success("Data bukti pembayaran dihapus.")
                                 st.rerun()
 
