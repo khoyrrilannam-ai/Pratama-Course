@@ -1835,25 +1835,31 @@ def reset_seluruh_database(folder_db: str):
 def kumpul_sampel_database(folder_db: str):
     ekstensi_valid = (".jpg", ".jpeg", ".png", ".webp")
     rekod_per_nama = {}
+    kelas_per_nama = {}
+
+    # Hanya baca database yang terdaftar melalui aplikasi (menu Daftar Diri)
     db_dd = muat_db_daftar_diri()
     dd_by_key = {normalisasi_nama_kunci(k): v for k, v in db_dd.items()}
+    if not dd_by_key:
+        return rekod_per_nama, kelas_per_nama
 
     for entri in sorted(os.listdir(folder_db)):
         penuh = os.path.join(folder_db, entri)
         if os.path.isdir(penuh):
             nama_siswa = " ".join(entri.replace("_", " ").split()).strip()
-            if not nama_siswa:
+            kunci_nama = normalisasi_nama_kunci(nama_siswa)
+            if not nama_siswa or kunci_nama not in dd_by_key:
                 continue
             for f in sorted(os.listdir(penuh)):
                 if f.lower().endswith(ekstensi_valid):
                     rekod_per_nama.setdefault(nama_siswa, []).append(os.path.join(penuh, f))
         elif entri.lower().endswith(ekstensi_valid):
             nama_siswa = ekstrak_nama_dari_item(entri)
-            if not nama_siswa:
+            kunci_nama = normalisasi_nama_kunci(nama_siswa)
+            if not nama_siswa or kunci_nama not in dd_by_key:
                 continue
             rekod_per_nama.setdefault(nama_siswa, []).append(penuh)
 
-    kelas_per_nama = {}
     for nama_siswa in rekod_per_nama:
         info = dd_by_key.get(normalisasi_nama_kunci(nama_siswa), {})
         kls = info.get("jenis_kelas", "Reguler")
