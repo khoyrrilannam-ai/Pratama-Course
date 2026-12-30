@@ -2871,10 +2871,11 @@ if not st.session_state.logged_in:
                 unsafe_allow_html=True,
             )
 
-            tab_login, tab_buat_tutor, tab_daftar = st.tabs([
+            tab_login, tab_buat_tutor, tab_daftar, tab_cek_status = st.tabs([
                 "Log in",
                 "Buat Akun Tutor",
-                "Daftar Menjadi Siswa Pratama Course"
+                "Daftar Menjadi Siswa Pratama Course",
+                "Cek Status Pendaftaran"
             ])
 
             with tab_login:
@@ -3135,6 +3136,63 @@ if not st.session_state.logged_in:
                             key="btn_buka_ulang_popup_daftar"
                         ):
                             tampilkan_popup_selamat_bergabung(info_s)
+
+            with tab_cek_status:
+                st.subheader("Cek Status Pendaftaran")
+                st.caption("Masukkan **Nama Lengkap** sesuai yang Anda daftarkan sebelumnya.")
+
+                nama_cek = st.text_input(
+                    "Nama Lengkap Siswa",
+                    placeholder="Contoh: Ahmad Pratama",
+                    key="input_cek_status_nama"
+                )
+
+                if st.button("Cek Status", type="primary", width="stretch", key="btn_cek_status"):
+                    kunci_cari = normalisasi_nama_kunci(nama_cek)
+                    if not kunci_cari:
+                        st.error("Masukkan Nama Lengkap terlebih dahulu.")
+                    else:
+                        riwayat_cek = muat_pendaftaran_siswa()
+                        hasil_cari = [
+                            item for item in reversed(riwayat_cek)
+                            if isinstance(item, dict)
+                            and normalisasi_nama_kunci(item.get("nama_lengkap", "")) == kunci_cari
+                        ]
+
+                        if not hasil_cari:
+                            st.warning(
+                                f"Data pendaftaran atas nama **{nama_cek.strip()}** tidak ditemukan. "
+                                "Pastikan ejaan nama sudah sesuai."
+                            )
+                        else:
+                            data_terbaru = hasil_cari[0]
+                            status_p = data_terbaru.get("status", "Menunggu Verifikasi")
+
+                            with st.container(border=True):
+                                st.write(f"**Nama Lengkap:** {data_terbaru.get('nama_lengkap', '-')}")
+                                st.write(
+                                    f"**Kelas:** {data_terbaru.get('kelas', '-')} | "
+                                    f"**Program:** {data_terbaru.get('program_belajar', '-')}"
+                                )
+                                st.write(f"**Tanggal Daftar:** {data_terbaru.get('waktu_daftar_wib', '-')}")
+
+                                if status_p == "Disetujui":
+                                    st.success(
+                                        "**Status: Disetujui / Resmi Terdaftar**\n\n"
+                                        "Pendaftaran Anda sudah diverifikasi oleh Administrator. "
+                                        "Silakan masuk melalui tab **Log in** → pilih peran **Siswa** (password: `1234`)."
+                                    )
+                                elif status_p == "Ditolak":
+                                    st.error(
+                                        "**Status: Ditolak**\n\n"
+                                        "Mohon maaf, pendaftaran Anda belum dapat disetujui. "
+                                        "Silakan hubungi Administrator Pratama Course untuk informasi lebih lanjut."
+                                    )
+                                else:
+                                    st.warning(
+                                        "**Status: Menunggu Verifikasi Administrator**\n\n"
+                                        "Data dan bukti pembayaran Anda sedang diperiksa. Silakan cek kembali secara berkala."
+                                    )
 
     st.stop()
 
