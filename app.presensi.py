@@ -2484,6 +2484,149 @@ def buat_excel_keuangan(df_keu: pd.DataFrame) -> bytes:
                             pass
 
     return output.getvalue()
+def buat_excel_daftar_siswa(data_list: list) -> bytes:
+    """Membuat file Excel daftar siswa dari pendaftaran_siswa_baru.json."""
+    rows = []
+    for idx, item in enumerate(data_list, start=1):
+        if not isinstance(item, dict):
+            continue
+        rows.append({
+            "No": idx,
+            "Nama Lengkap": item.get("nama_lengkap", "-"),
+            "Kelas": item.get("kelas", "-"),
+            "Program Belajar": item.get("program_belajar", "-"),
+            "Nama Orang Tua": item.get("nama_orang_tua", "-"),
+            "No. WhatsApp": item.get("no_wa", "-"),
+            "Tanggal Masuk": item.get("tanggal_masuk", "-"),
+            "Alamat": item.get("alamat", "-"),
+            "Status": item.get("status", "Menunggu Verifikasi"),
+            "Waktu Daftar (WIB)": item.get("waktu_daftar_wib", "-"),
+        })
+
+    df_siswa = pd.DataFrame(rows) if rows else pd.DataFrame(
+        columns=[
+            "No", "Nama Lengkap", "Kelas", "Program Belajar", "Nama Orang Tua",
+            "No. WhatsApp", "Tanggal Masuk", "Alamat", "Status", "Waktu Daftar (WIB)"
+        ]
+    )
+
+    output = io.BytesIO()
+    with pd.ExcelWriter(output, engine="openpyxl") as writer:
+        df_siswa.to_excel(writer, index=False, sheet_name="Daftar Siswa")
+        ws = writer.sheets.get("Daftar Siswa")
+        if ws is not None:
+            lebar_kolom = {
+                "A": 5, "B": 26, "C": 14, "D": 24, "E": 22,
+                "F": 18, "G": 15, "H": 34, "I": 20, "J": 20
+            }
+            for col_letter, width in lebar_kolom.items():
+                ws.column_dimensions[col_letter].width = width
+    return output.getvalue()
+
+
+def buat_pdf_daftar_siswa(data_list: list) -> bytes:
+    """Membuat file PDF daftar siswa (landscape A4) dari pendaftaran_siswa_baru.json."""
+    pdf = FPDF(orientation="L", unit="mm", format="A4")
+    pdf.set_auto_page_break(auto=True, margin=12)
+    pdf.add_page()
+
+    pdf.set_font("Helvetica", "B", 14)
+    pdf.cell(0, 8, teks_aman_pdf("Daftar Siswa - Pratama Course"), ln=True)
+    pdf.set_font("Helvetica", "", 9)
+    pdf.cell(
+        0,
+        6,
+        teks_aman_pdf(
+            f"Sumber: Pendaftaran Siswa Baru | Dicetak (WIB): {waktu_wib_sekarang().strftime('%Y-%m-%d %H:%M:%S')}"
+        ),
+        ln=True
+    )
+    pdf.ln(3)
+
+    kolom = ["No", "Nama Lengkap", "Kelas", "Program Belajar", "Nama Orang Tua", "No. WA", "Tgl Masuk", "Alamat", "Status"]
+    lebar = [10, 42, 22, 38, 34, 28, 22, 48, 32]
+
+    pdf.set_fill_color(30, 64, 120)
+    pdf.set_text_color(255, 255, 255)
+    pdf.set_font("Helvetica", "B", 8.2)
+    for nama_k, w_k in zip(kolom, lebar):
+        pdf.cell(w_k, 8, teks_aman_pdf(nama_k), border=1, align="C", fill=True)
+    pdf.ln()
+
+    pdf.set_text_color(0, 0, 0)
+    pdf.set_font("Helvetica", "", 7.8)
+    if not data_list:
+        pdf.cell(sum(lebar), 8, teks_aman_pdf("Belum ada data pendaftaran siswa."), border=1, align="C")
+        pdf.ln()
+    else:
+        for idx, item in enumerate(data_list, start=1):
+            if not isinstance(item, dict):
+                continue
+            vals = [
+                str(idx),
+                teks_aman_pdf(item.get("nama_lengkap", "-"))[:26],
+                teks_aman_pdf(item.get("kelas", "-"))[:14],
+                teks_aman_pdf(item.get("program_belajar", "-"))[:24],
+                teks_aman_pdf(item.get("nama_orang_tua", "-"))[:21],
+                teks_aman_pdf(item.get("no_wa", "-"))[:17],
+                teks_aman_pdf(item.get("tanggal_masuk", "-"))[:12],
+                teks_aman_pdf(item.get("alamat", "-"))[:30],
+                teks_aman_pdf(item.get("status", "Menunggu Verifikasi"))[:18],
+            ]
+            for val, w_k in zip(vals, lebar):
+                pdf.cell(w_k, 7.2, val, border=1, align="L")
+            pdf.ln()
+
+    out = pdf.output()
+    if isinstance(out, (bytes, bytearray)):
+        return bytes(out)
+    return str(out).encode("latin-1", errors="replace")
+        st.subheader("Download Daftar Siswa (Pendaftaran Siswa Baru)")
+        semua_pendaftar = muat_pendaftaran_siswa()
+        if not semua_pendaftar:
+            st.info("Belum ada data di formulir Daftar Menjadi Siswa Pratama Course.")
+        else:
+            filter_status_dl = st.selectbox(
+                "Filter Status Pendaftaran",
+                options=["Semua Status", "Disetujui", "Menunggu Verifikasi", "Ditolak"],
+                index=0,
+                key="filter_status_dl_siswa"
+            )
+            if filter_status_dl == "Semua Status":
+                data_dl_siswa = semua_pendaftar
+            else:
+                data_dl_siswa = [
+                    r for r in semua_pendaftar
+                    if isinstance(r, dict) and r.get("status", "Menunggu Verifikasi") == filter_status_dl
+                ]
+
+            st.caption(f"Total data siap diunduh: **{len(data_dl_siswa)} siswa**")
+            tgl_dl_s = waktu_wib_sekarang().strftime("%Y-%m-%d")
+
+            col_dl_s1, col_dl_s2 = st.columns(2)
+            with col_dl_s1:
+                excel_siswa_bytes = buat_excel_daftar_siswa(data_dl_siswa)
+                st.download_button(
+                    label="Download Daftar Siswa (.xlsx)",
+                    data=excel_siswa_bytes,
+                    file_name=f"Daftar_Siswa_Pratama_Course_{tgl_dl_s}.xlsx",
+                    mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                    type="secondary",
+                    width="stretch",
+                    key="btn_dl_daftar_siswa_xlsx"
+                )
+            with col_dl_s2:
+                pdf_siswa_bytes = buat_pdf_daftar_siswa(data_dl_siswa)
+                st.download_button(
+                    label="Download Daftar Siswa (.pdf)",
+                    data=pdf_siswa_bytes,
+                    file_name=f"Daftar_Siswa_Pratama_Course_{tgl_dl_s}.pdf",
+                    mime="application/pdf",
+                    type="primary",
+                    width="stretch",
+                    key="btn_dl_daftar_siswa_pdf"
+                )
+        st.divider()
 
 
 def buat_pdf_e_raport(raport: dict) -> bytes:
