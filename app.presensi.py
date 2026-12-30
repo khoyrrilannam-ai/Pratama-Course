@@ -52,7 +52,6 @@ OPSI_AREA_TUTOR = [
     "Lainya (area 2)",
 ]
 
-# Mapping pilihan area presensi Tutor ke poligon 4 titik [(lat, lon), ...]
 AREA_KOORDINAT_TUTOR_MAP = {
     "Presensi Area Pratama Course": [
         (-4.898167, 105.229766),
@@ -155,7 +154,6 @@ os.makedirs(LOG_DIR, exist_ok=True)
 os.makedirs(DAFTAR_DIRI_FOTO_DIR, exist_ok=True)
 os.makedirs(BUKTI_BAYAR_DIR, exist_ok=True)
 
-# === SINKRONISASI GOOGLE DRIVE ===
 GDRIVE_FOLDER_ID = "1v1rKD14lriV3MLraBEmWdbTyGKRKF2cK"
 
 
@@ -334,7 +332,6 @@ EYE_CASCADE = cv2.CascadeClassifier(
 
 
 def waktu_wib_sekarang() -> datetime:
-    """Mengembalikan waktu saat ini dalam zona waktu WIB (Asia/Jakarta, UTC+7)."""
     try:
         return datetime.now(ZoneInfo("Asia/Jakarta"))
     except ZoneInfoNotFoundError:
@@ -342,7 +339,6 @@ def waktu_wib_sekarang() -> datetime:
 
 
 def format_tanggal_indonesia(tgl_str: str) -> str:
-    """Mengubah string tanggal DD/MM/YYYY atau YYYY-MM-DD menjadi '11 Desember 2026'."""
     s = str(tgl_str or "").strip()
     dt_obj = None
     for fmt in ("%d/%m/%Y", "%Y-%m-%d", "%d-%m-%Y"):
@@ -401,7 +397,6 @@ def simpan_akun_tutor(akun_dict: dict):
 
 
 def verifikasi_login_tutor(nama_input: str, password_input: str) -> tuple[bool, str, str, str]:
-    """Memverifikasi nama lengkap Tutor dan password buatan Tutor."""
     n_key = normalisasi_nama_kunci(nama_input)
     pw_str = str(password_input or "")
     if not n_key:
@@ -425,7 +420,6 @@ def verifikasi_login_tutor(nama_input: str, password_input: str) -> tuple[bool, 
 
 
 def cari_file_foto_profil(profil_item: dict):
-    """Mencari file foto profil secara fleksibel di folder aplikasi atau subfolder foto_profil."""
     folder_kandidat = [
         BASE_DIR,
         os.path.join(BASE_DIR, "foto_profil"),
@@ -969,7 +963,6 @@ def render_kartu_rekening(cfg: dict):
 
 
 def render_kartu_profil_anggota(nomor_urut: int, profil_item: dict):
-    """Menampilkan kartu foto dan biodata lengkap satu anggota tim secara responsif."""
     foto_path = cari_file_foto_profil(profil_item)
     chips_html = "".join(
         f'<span class="profile-chip">✦ {kh}</span>'
@@ -1051,7 +1044,6 @@ terapkan_tema_holographic()
 
 
 def titik_di_dalam_poligon(lat: float, lon: float, polygon: list) -> bool:
-    """Mengecek apakah koordinat (lat, lon) berada di dalam atau tepat di sisi poligon."""
     if lat is None or lon is None or not polygon or len(polygon) < 3:
         return False
 
@@ -1083,7 +1075,6 @@ def titik_di_dalam_poligon(lat: float, lon: float, polygon: list) -> bool:
 
 
 def cek_area_tutor(lat: float, lon: float, pilihan_area: str = "Presensi Area Pratama Course") -> bool:
-    """Mengecek apakah koordinat (lat, lon) berada di dalam area Tutor yang dipilih."""
     if lat is None or lon is None:
         return False
     poly = AREA_KOORDINAT_TUTOR_MAP.get(pilihan_area)
@@ -1093,7 +1084,6 @@ def cek_area_tutor(lat: float, lon: float, pilihan_area: str = "Presensi Area Pr
 
 
 def render_komponen_gps_tutor():
-    """Menampilkan widget pembacaan lokasi GPS browser via JavaScript."""
     html_gps = """
     <div style="font-family: sans-serif; padding: 9px 12px; border: 1px solid rgba(124, 58, 237, 0.28); border-radius: 12px; background: rgba(124, 58, 237, 0.08);">
         <div style="display: flex; align-items: center; gap: 10px; flex-wrap: wrap;">
@@ -1180,7 +1170,6 @@ TTD_PATH = cari_file_aset("Tanda Tangan", (".png", ".jpg", ".jpeg", ".webp"))
 
 
 def muat_db_daftar_diri() -> dict:
-    """Membaca database khusus menu Daftar Diri (terpisah dari database Siswa Les)."""
     data = muat_json_aman(DAFTAR_DIRI_DB_PATH, {})
     bersih = {}
     for k, v in data.items():
@@ -1220,7 +1209,6 @@ def simpan_e_raport(data_list: list):
 
 
 def muat_keuangan_tutor() -> dict:
-    """Membaca data keuangan & performa tutor yang dikelola Administrator."""
     data = muat_json_aman(KEUANGAN_TUTOR_PATH, {})
     return data if isinstance(data, dict) else {}
 
@@ -1230,7 +1218,6 @@ def simpan_keuangan_tutor(data: dict):
 
 
 def hapus_database_siswa_les(folder_db: str = FOTO_DB_DIR) -> dict:
-    """Menghapus database foto wajah 'Siswa Les' dan data terkait siswa (menjaga akun Tutor tetap utuh)."""
     os.makedirs(folder_db, exist_ok=True)
     os.makedirs(DAFTAR_DIRI_FOTO_DIR, exist_ok=True)
     os.makedirs(BUKTI_BAYAR_DIR, exist_ok=True)
@@ -1360,7 +1347,6 @@ def ambil_profil_tutor(keu_tutor_db: dict, nama_tutor: str) -> dict:
 
 
 def hitung_kehadiran_tutor_bulan(df_rekap_data: pd.DataFrame, nama_tutor: str, periode_ym: str) -> tuple[int, int]:
-    """Menghitung jumlah kehadiran tutor pada periode YYYY-MM dan rasio pertemuan (maks 12/bulan)."""
     if not nama_tutor or df_rekap_data is None or df_rekap_data.empty:
         return 0, 0
 
@@ -1380,7 +1366,6 @@ def hitung_kehadiran_tutor_bulan(df_rekap_data: pd.DataFrame, nama_tutor: str, p
 
 
 def hitung_rincian_gaji_tutor(profil: dict, jumlah_hadir: int, pertemuan_terhitung: int) -> dict:
-    """Menghitung gaji pokok (15% training <=6 bln, 20% >6 bln, target 12 pertemuan/bulan) + bonus."""
     kategori = str(profil.get("masa_kerja_kategori", "Training (<= 6 bulan)"))
     is_senior = ("lebih" in kategori.lower()) or ("> 6" in kategori.lower()) or ("senior" in kategori.lower())
     persen_gaji = PERSEN_GAJI_SENIOR if is_senior else PERSEN_GAJI_TRAINING
@@ -1549,7 +1534,6 @@ def buat_pdf_slip_gaji_tutor(
 
 
 def tampilkan_konten_e_raport(item_r: dict, tgl_unduh_str: str, key_prefix: str):
-    """Menampilkan detail E-Raport bulanan beserta tombol download PDF."""
     st.markdown("**Bagian A - IDENTITAS**")
     st.write(
         f"Nama Lengkap: **{item_r.get('nama_lengkap', '-')}** • "
@@ -1595,7 +1579,6 @@ def tampilkan_konten_e_raport(item_r: dict, tgl_unduh_str: str, key_prefix: str)
 
 
 def hitung_kehadiran_bulan_ini(df_rekap_data: pd.DataFrame, nama_siswa: str, tgl_obj) -> tuple[int, str]:
-    """Menghitung jumlah kehadiran siswa pada bulan/tahun (YYYY-MM) dari database presensi."""
     if not nama_siswa or df_rekap_data is None or df_rekap_data.empty:
         return 0, "Hadir 0x pertemuan (Belum ada catatan di database presensi)"
 
@@ -2049,7 +2032,6 @@ def cocokkan_wajah(
 
 
 def tulis_csv_aman(df: pd.DataFrame, path_csv: str):
-    """Menulis DataFrame ke CSV secara aman (backup otomatis + atomic write + upload Google Drive)."""
     folder = os.path.dirname(path_csv)
     if folder:
         os.makedirs(folder, exist_ok=True)
@@ -2067,7 +2049,6 @@ def tulis_csv_aman(df: pd.DataFrame, path_csv: str):
 
 
 def muat_rekap_presensi_aman() -> pd.DataFrame:
-    """Memuat seluruh history presensi tanpa pernah menimpa file lama dengan data kosong."""
     os.makedirs(LOG_DIR, exist_ok=True)
 
     if os.path.exists(CSV_PATH) and os.path.getsize(CSV_PATH) > 0:
@@ -2212,7 +2193,6 @@ def bersihkan_df_keuangan(df: pd.DataFrame) -> pd.DataFrame:
 
 
 def ambil_kunci_sudah_bayar(df_keu: pd.DataFrame, filter_bulan: str = "Semua Periode") -> dict:
-    """Mengembalikan mapping {nama_kunci: tanggal_bayar_terbaru} berdasarkan data Bukti Pembayaran."""
     df_ok = bersihkan_df_keuangan(df_keu)
     if df_ok.empty:
         return {}
@@ -2484,8 +2464,9 @@ def buat_excel_keuangan(df_keu: pd.DataFrame) -> bytes:
                             pass
 
     return output.getvalue()
+
+
 def buat_excel_daftar_siswa(data_list: list) -> bytes:
-    """Membuat file Excel daftar siswa dari pendaftaran_siswa_baru.json."""
     rows = []
     for idx, item in enumerate(data_list, start=1):
         if not isinstance(item, dict):
@@ -2525,7 +2506,6 @@ def buat_excel_daftar_siswa(data_list: list) -> bytes:
 
 
 def buat_pdf_daftar_siswa(data_list: list) -> bytes:
-    """Membuat file PDF daftar siswa (landscape A4) dari pendaftaran_siswa_baru.json."""
     pdf = FPDF(orientation="L", unit="mm", format="A4")
     pdf.set_auto_page_break(auto=True, margin=12)
     pdf.add_page()
@@ -2581,52 +2561,6 @@ def buat_pdf_daftar_siswa(data_list: list) -> bytes:
     if isinstance(out, (bytes, bytearray)):
         return bytes(out)
     return str(out).encode("latin-1", errors="replace")
-        st.subheader("Download Daftar Siswa (Pendaftaran Siswa Baru)")
-        semua_pendaftar = muat_pendaftaran_siswa()
-        if not semua_pendaftar:
-            st.info("Belum ada data di formulir Daftar Menjadi Siswa Pratama Course.")
-        else:
-            filter_status_dl = st.selectbox(
-                "Filter Status Pendaftaran",
-                options=["Semua Status", "Disetujui", "Menunggu Verifikasi", "Ditolak"],
-                index=0,
-                key="filter_status_dl_siswa"
-            )
-            if filter_status_dl == "Semua Status":
-                data_dl_siswa = semua_pendaftar
-            else:
-                data_dl_siswa = [
-                    r for r in semua_pendaftar
-                    if isinstance(r, dict) and r.get("status", "Menunggu Verifikasi") == filter_status_dl
-                ]
-
-            st.caption(f"Total data siap diunduh: **{len(data_dl_siswa)} siswa**")
-            tgl_dl_s = waktu_wib_sekarang().strftime("%Y-%m-%d")
-
-            col_dl_s1, col_dl_s2 = st.columns(2)
-            with col_dl_s1:
-                excel_siswa_bytes = buat_excel_daftar_siswa(data_dl_siswa)
-                st.download_button(
-                    label="Download Daftar Siswa (.xlsx)",
-                    data=excel_siswa_bytes,
-                    file_name=f"Daftar_Siswa_Pratama_Course_{tgl_dl_s}.xlsx",
-                    mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-                    type="secondary",
-                    width="stretch",
-                    key="btn_dl_daftar_siswa_xlsx"
-                )
-            with col_dl_s2:
-                pdf_siswa_bytes = buat_pdf_daftar_siswa(data_dl_siswa)
-                st.download_button(
-                    label="Download Daftar Siswa (.pdf)",
-                    data=pdf_siswa_bytes,
-                    file_name=f"Daftar_Siswa_Pratama_Course_{tgl_dl_s}.pdf",
-                    mime="application/pdf",
-                    type="primary",
-                    width="stretch",
-                    key="btn_dl_daftar_siswa_pdf"
-                )
-        st.divider()
 
 
 def buat_pdf_e_raport(raport: dict) -> bytes:
@@ -3343,7 +3277,6 @@ role_aktif = st.session_state.user_role
 user_display = st.session_state.user_display or role_aktif
 tutor_auth_hash = st.session_state.tutor_auth_hash
 
-# Validasi sesi Tutor tetap terikat pada akun dan password miliknya
 if role_aktif == "Tutor":
     akun_tutor_cek = muat_akun_tutor()
     sesi_tutor_valid = False
@@ -3891,7 +3824,6 @@ elif menu_aktif == "Daftar Diri":
                             b_ok, b_tolak = st.columns(2)
                             with b_ok:
                                 if st.button("Setujui & Masukkan ke Database", type="primary", key=f"approve_reg_{idx_r}", width="stretch"):
-                                    # 1. Simpan ke kontak_ortu.json
                                     kontak_db = muat_kontak_ortu()
                                     kontak_db[nama_p] = {
                                         "nama_anak": nama_p,
@@ -3903,7 +3835,6 @@ elif menu_aktif == "Daftar Diri":
                                     }
                                     simpan_kontak_ortu(kontak_db)
 
-                                    # 2. Simpan ke database_daftar_diri.json
                                     db_dd_v = muat_db_daftar_diri()
                                     if nama_p not in db_dd_v:
                                         db_dd_v[nama_p] = {
@@ -3913,7 +3844,6 @@ elif menu_aktif == "Daftar Diri":
                                         }
                                         simpan_db_daftar_diri(db_dd_v)
 
-                                    # 3. Simpan ke rekap_keuangan.csv
                                     df_keu_v = muat_df_keuangan_aman()
                                     baris_keu_v = pd.DataFrame([{
                                         "Nama Anak": nama_p,
@@ -3929,7 +3859,6 @@ elif menu_aktif == "Daftar Diri":
                                     df_keu_v.to_csv(KEUANGAN_CSV_PATH, index=False)
                                     gdrive_upload_file(KEUANGAN_CSV_PATH)
 
-                                    # 4. Update status pendaftaran
                                     riwayat_reg_admin[idx_r]["status"] = "Disetujui"
                                     riwayat_reg_admin[idx_r]["waktu_verifikasi_wib"] = waktu_wib_sekarang().strftime("%Y-%m-%d %H:%M:%S")
                                     simpan_pendaftaran_siswa(riwayat_reg_admin)
@@ -3944,6 +3873,7 @@ elif menu_aktif == "Daftar Diri":
                                     st.info(f"Pendaftaran **{nama_p}** telah ditolak.")
                                     st.rerun()
         st.divider()
+
         st.subheader("Download Daftar Siswa (Pendaftaran Siswa Baru)")
         semua_pendaftar = muat_pendaftaran_siswa()
         if not semua_pendaftar:
