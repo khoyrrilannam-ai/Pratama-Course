@@ -4,6 +4,5 @@ pandas
 fpdf2
 pillow
 numpy
-openpyxl
 google-api-python-client
 google-auth
