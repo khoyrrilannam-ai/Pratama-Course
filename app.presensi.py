@@ -176,30 +176,41 @@ def get_gdrive_service():
     return None
 
 
+GDRIVE_WEBAPP_URL = "https://script.google.com/macros/s/AKfycbxA_GrPn_aO2_c8kbXiN1Fjdg-8pKGSV7cfH1ImjL8JtJQxkVjrKSFDnHk-e88g4XGS/exec"
+
+
 def gdrive_upload_file(local_path: str, remote_name: str = None, folder_id: str = None):
-    service = get_gdrive_service()
-    if service is None:
-        return False
     if not os.path.exists(local_path):
         st.warning(f"GDrive Skip: File lokal tidak ditemukan ({local_path})")
         return False
-    target_folder = folder_id or st.secrets.get("gdrive", {}).get("folder_id", GDRIVE_FOLDER_ID)
     nama_file = remote_name or os.path.basename(local_path)
     try:
-        from googleapiclient.http import MediaFileUpload
-        q = f"name = '{nama_file}' and '{target_folder}' in parents and trashed = false"
-        res = service.files().list(q=q, fields="files(id, name)", pageSize=5).execute()
-        files = res.get("files", [])
-        media = MediaFileUpload(local_path, resumable=True)
-        if files:
-            service.files().update(fileId=files[0]["id"], media_body=media).execute()
-        else:
-            meta = {"name": nama_file, "parents": [target_folder]}
-            service.files().create(body=meta, media_body=media, fields="id").execute()
-        return True
+        import base64
+        import mimetypes
+        import requests
+
+        mime_type, _ = mimetypes.guess_type(local_path)
+        if not mime_type:
+            mime_type = "application/octet-stream"
+
+        with open(local_path, "rb") as fh:
+            content_b64 = base64.b64encode(fh.read()).decode("utf-8")
+
+        payload = {
+            "name": nama_file,
+            "mimeType": mime_type,
+            "contentBase64": content_b64,
+        }
+        res = requests.post(GDRIVE_WEBAPP_URL, json=payload, timeout=30)
+        data = res.json()
+        if data.get("ok"):
+            return True
+        st.error(f"GDrive Upload Error ({nama_file}): {data.get('error', res.text)}")
+        return False
     except Exception as e:
         st.error(f"GDrive Upload Error ({nama_file}): {e}")
         return False
+
 
 
 def gdrive_download_semua(target_dir: str = LOG_DIR, folder_id: str = None):
