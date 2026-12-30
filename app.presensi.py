@@ -31,6 +31,7 @@ BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 FOTO_DB_DIR = os.path.join(BASE_DIR, "Siswa Les")
 LOG_DIR = os.path.join(BASE_DIR, "log_presensi")
 CSV_PATH = os.path.join(LOG_DIR, "rekap_presensi.csv")
+CSV_BACKUP_PATH = CSV_PATH + ".bak"
 DAFTAR_DIRI_DB_PATH = os.path.join(LOG_DIR, "database_daftar_diri.json")
 DAFTAR_DIRI_FOTO_DIR = os.path.join(LOG_DIR, "foto_daftar_diri")
 PENDAFTARAN_SISWA_PATH = os.path.join(LOG_DIR, "pendaftaran_siswa_baru.json")
@@ -54,10 +55,10 @@ OPSI_AREA_TUTOR = [
 # Mapping pilihan area presensi Tutor ke poligon 4 titik [(lat, lon), ...]
 AREA_KOORDINAT_TUTOR_MAP = {
     "Presensi Area Pratama Course": [
-        (-4.900093, 105.230321),
-        (-4.900084, 105.230716),
-        (-4.900598, 105.230660),
-        (-4.900598, 105.230326),
+        (-4.898167, 105.229766),
+        (-4.902326, 105.229573),
+        (-4.902603, 105.233435),
+        (-4.897141, 105.233124),
     ],
     "Lainya (area 2)": [
         (-4.763557, 105.221582),
@@ -1951,6 +1952,56 @@ def cocokkan_wajah(
     }
 
 
+def tulis_csv_aman(df: pd.DataFrame, path_csv: str):
+    """Menulis DataFrame ke CSV secara aman (backup otomatis + atomic write)."""
+    folder = os.path.dirname(path_csv)
+    if folder:
+        os.makedirs(folder, exist_ok=True)
+
+    if os.path.exists(path_csv) and os.path.getsize(path_csv) > 0:
+        try:
+            shutil.copy2(path_csv, path_csv + ".bak")
+        except OSError:
+            pass
+
+    tmp_path = path_csv + ".tmp"
+    df.to_csv(tmp_path, index=False, encoding="utf-8")
+    os.replace(tmp_path, path_csv)
+
+
+def muat_rekap_presensi_aman() -> pd.DataFrame:
+    """Memuat seluruh history presensi tanpa pernah menimpa file lama dengan data kosong."""
+    os.makedirs(LOG_DIR, exist_ok=True)
+
+    if os.path.exists(CSV_PATH) and os.path.getsize(CSV_PATH) > 0:
+        try:
+            df_raw = pd.read_csv(CSV_PATH, dtype=str, encoding="utf-8")
+            df_ok = bersihkan_df_rekap(df_raw)
+            if not df_ok.empty:
+                return df_ok
+        except Exception:
+            pass
+
+    # Fallback: pulihkan dari backup jika file utama rusak/hilang/kosong
+    if os.path.exists(CSV_BACKUP_PATH) and os.path.getsize(CSV_BACKUP_PATH) > 0:
+        try:
+            df_bak = pd.read_csv(CSV_BACKUP_PATH, dtype=str, encoding="utf-8")
+            df_bak_ok = bersihkan_df_rekap(df_bak)
+            if not df_bak_ok.empty:
+                tulis_csv_aman(df_bak_ok, CSV_PATH)
+                return df_bak_ok
+        except Exception:
+            pass
+
+    # Buat header CSV hanya jika file benar-benar belum pernah ada
+    if not os.path.exists(CSV_PATH):
+        df_empty = pd.DataFrame(columns=KOLOM_REKAP)
+        df_empty.to_csv(CSV_PATH, index=False, encoding="utf-8")
+        return df_empty
+
+    return pd.DataFrame(columns=KOLOM_REKAP)
+
+
 def simpan_presensi(
     df_rekap: pd.DataFrame,
     nama_siswa: str,
@@ -1982,8 +2033,9 @@ def simpan_presensi(
         "Bukti Foto": nama_bukti
     }])
 
-    df_baru = pd.concat([df_rekap, baris_baru], ignore_index=True)
-    df_baru.to_csv(CSV_PATH, index=False)
+    df_lama = muat_rekap_presensi_aman()
+    df_baru = pd.concat([df_lama, baris_baru], ignore_index=True)
+    tulis_csv_aman(df_baru, CSV_PATH)
     return df_baru
 
 
@@ -3088,18 +3140,7 @@ recognizer, id_to_nama, nama_to_path, ref_vecs_per_nama, kelas_per_nama = bangun
 daftar_nama_siswa = sorted(list(nama_to_path.keys()))
 st.sidebar.info(f"Database Terdaftar: **{len(daftar_nama_siswa)} orang**")
 
-if os.path.exists(CSV_PATH):
-    try:
-        df_raw = pd.read_csv(CSV_PATH, dtype=str)
-        df_rekap = bersihkan_df_rekap(df_raw)
-        df_rekap.to_csv(CSV_PATH, index=False)
-    except Exception:
-        df_rekap = pd.DataFrame(columns=KOLOM_REKAP)
-        df_rekap.to_csv(CSV_PATH, index=False)
-else:
-    df_rekap = pd.DataFrame(columns=KOLOM_REKAP)
-    df_rekap.to_csv(CSV_PATH, index=False)
-
+df_rekap = muat_rekap_presensi_aman()
 df_keuangan = muat_df_keuangan_aman()
 
 render_hero_banner(
@@ -4542,7 +4583,7 @@ elif menu_aktif == "Presensi":
                         if idx_val in df_rekap.index:
                             hapus_bukti_foto(df_rekap.loc[idx_val, "Bukti Foto"])
                     df_rekap = df_rekap.drop(index=baris_dipilih).reset_index(drop=True)
-                    df_rekap.to_csv(CSV_PATH, index=False)
+                    tulis_csv_aman(df_rekap, CSV_PATH)
                     st.success(f"{len(baris_dipilih)} baris rekap berhasil dihapus.")
                     st.rerun()
 
@@ -4562,7 +4603,7 @@ elif menu_aktif == "Presensi":
                             for _, r_del in df_rekap[mask_tgl].iterrows():
                                 hapus_bukti_foto(r_del["Bukti Foto"])
                             df_rekap = df_rekap[~mask_tgl].reset_index(drop=True)
-                            df_rekap.to_csv(CSV_PATH, index=False)
+                            tulis_csv_aman(df_rekap, CSV_PATH)
                             st.success(f"Seluruh rekap tanggal **{tgl_hapus}** berhasil dihapus.")
                             st.rerun()
 
