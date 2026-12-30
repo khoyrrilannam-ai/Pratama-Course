@@ -169,14 +169,19 @@ def get_gdrive_service():
                 scopes=["https://www.googleapis.com/auth/drive"],
             )
             return build("drive", "v3", credentials=creds, cache_discovery=False)
-    except Exception:
-        pass
+        else:
+            st.error("GDrive Error: Bagian '[gcp_service_account]' tidak ditemukan di Streamlit Secrets.")
+    except Exception as e:
+        st.error(f"GDrive Auth Error: {e}")
     return None
 
 
 def gdrive_upload_file(local_path: str, remote_name: str = None, folder_id: str = None):
     service = get_gdrive_service()
-    if service is None or not os.path.exists(local_path):
+    if service is None:
+        return False
+    if not os.path.exists(local_path):
+        st.warning(f"GDrive Skip: File lokal tidak ditemukan ({local_path})")
         return False
     target_folder = folder_id or st.secrets.get("gdrive", {}).get("folder_id", GDRIVE_FOLDER_ID)
     nama_file = remote_name or os.path.basename(local_path)
@@ -192,7 +197,8 @@ def gdrive_upload_file(local_path: str, remote_name: str = None, folder_id: str 
             meta = {"name": nama_file, "parents": [target_folder]}
             service.files().create(body=meta, media_body=media, fields="id").execute()
         return True
-    except Exception:
+    except Exception as e:
+        st.error(f"GDrive Upload Error ({nama_file}): {e}")
         return False
 
 
@@ -218,9 +224,10 @@ def gdrive_download_semua(target_dir: str = LOG_DIR, folder_id: str = None):
                 while not done:
                     _, done = downloader.next_chunk()
             jumlah += 1
-    except Exception:
-        pass
+    except Exception as e:
+        st.error(f"GDrive Download Error: {e}")
     return jumlah
+
 
 
 if "gdrive_synced_awal" not in st.session_state:
