@@ -212,7 +212,6 @@ def gdrive_upload_file(local_path: str, remote_name: str = None, folder_id: str 
         return False
 
 
-
 def gdrive_download_semua(target_dir: str = LOG_DIR, folder_id: str = None):
     service = get_gdrive_service()
     if service is None:
@@ -238,7 +237,6 @@ def gdrive_download_semua(target_dir: str = LOG_DIR, folder_id: str = None):
     except Exception as e:
         st.error(f"GDrive Download Error: {e}")
     return jumlah
-
 
 
 if "gdrive_synced_awal" not in st.session_state:
@@ -1930,7 +1928,6 @@ def kumpul_sampel_database(folder_db: str):
     rekod_per_nama = {}
     kelas_per_nama = {}
 
-    # Hanya baca database yang terdaftar melalui aplikasi (menu Daftar Diri)
     db_dd = muat_db_daftar_diri()
     dd_by_key = {normalisasi_nama_kunci(k): v for k, v in db_dd.items()}
     if not dd_by_key:
@@ -2082,7 +2079,6 @@ def muat_rekap_presensi_aman() -> pd.DataFrame:
         except Exception:
             pass
 
-    # Fallback: pulihkan dari backup jika file utama rusak/hilang/kosong
     if os.path.exists(CSV_BACKUP_PATH) and os.path.getsize(CSV_BACKUP_PATH) > 0:
         try:
             df_bak = pd.read_csv(CSV_BACKUP_PATH, dtype=str, encoding="utf-8")
@@ -2093,7 +2089,6 @@ def muat_rekap_presensi_aman() -> pd.DataFrame:
         except Exception:
             pass
 
-    # Buat header CSV hanya jika file benar-benar belum pernah ada
     if not os.path.exists(CSV_PATH):
         df_empty = pd.DataFrame(columns=KOLOM_REKAP)
         df_empty.to_csv(CSV_PATH, index=False, encoding="utf-8")
@@ -2677,17 +2672,18 @@ def muat_df_keuangan_aman() -> pd.DataFrame:
     return df_empty
 
 
-@st.dialog("Selamat Bergabung di Pratama Course")
+@st.dialog("Pendaftaran Berhasil Dikirim")
 def tampilkan_popup_selamat_bergabung(info_sukses: dict):
-    st.success(f"Selamat bergabung, **{info_sukses['nama_lengkap']}**, di **Pratama Course**!")
+    st.success(f"Terima kasih, **{info_sukses['nama_lengkap']}**! Pendaftaran Anda telah diterima.")
     st.write(f"**Nama Lengkap:** {info_sukses['nama_lengkap']}")
     st.write(f"**Kelas:** {info_sukses['kelas']} | **Program Belajar:** {info_sukses['program_belajar']}")
     st.write(f"**Nama Orang Tua:** {info_sukses['nama_orang_tua']} | **Nomor WhatsApp:** `{info_sukses['no_wa']}`")
     st.write(f"**Tanggal Masuk:** {info_sukses['tanggal_masuk']} | **Alamat:** {info_sukses['alamat']}")
     st.write(f"**Bukti Pembayaran & Administrasi:** `{info_sukses['bukti_pembayaran']}`")
-    st.info(
-        f"Kode Akses Login sebagai **Siswa**: **`{info_sukses['kode_akses_siswa']}`**\n\n"
-        "Gunakan peran **Siswa** dan kode akses di atas pada tab **Log in** untuk masuk ke dashboard."
+    st.warning(
+        "**Status: Menunggu Verifikasi Administrator**\n\n"
+        "Data dan bukti pembayaran Anda sedang diperiksa. Setelah disetujui oleh Administrator, "
+        "Anda akan terdaftar secara resmi di Pratama Course dan dapat login sebagai **Siswa**."
     )
     if st.button("Tutup", type="primary", width="stretch", key="btn_tutup_popup_daftar"):
         st.rerun()
@@ -3095,45 +3091,10 @@ if not st.session_state.logged_in:
                             f.write(bukti_adm_baru.getvalue())
                         gdrive_upload_file(path_file_bukti)
 
-                        kontak_db = muat_kontak_ortu()
-                        kontak_db[nama_bersih] = {
-                            "nama_anak": nama_bersih,
-                            "nama_orang_tua": ortu_bersih,
-                            "kelas": kelas_baru,
-                            "program_belajar": program_baru,
-                            "jenis_kelas": "Reguler",
-                            "no_wa": wa_bersih
-                        }
-                        simpan_kontak_ortu(kontak_db)
-
-                        db_dd_reg = muat_db_daftar_diri()
-                        if nama_bersih not in db_dd_reg:
-                            db_dd_reg[nama_bersih] = {
-                                "nama": nama_bersih,
-                                "jenis_kelas": "Reguler",
-                                "foto_path": ""
-                            }
-                            simpan_db_daftar_diri(db_dd_reg)
-
-                        df_keu_reg = muat_df_keuangan_aman()
                         tgl_masuk_str = tanggal_masuk_baru.strftime("%Y-%m-%d")
-                        baris_keu_reg = pd.DataFrame([{
-                            "Nama Anak": nama_bersih,
-                            "Bukti Pembayaran": nama_file_bukti,
-                            "Tanggal": tgl_masuk_str,
-                            "Jenis Kelas": f"{kelas_baru} - {program_baru}",
-                            "No WA Orang Tua": wa_bersih,
-                            "Nominal (Rp)": format_rupiah(int(cfg_awal.get("tarif_reguler", 100000))),
-                            "Catatan": f"Pendaftaran & Administrasi | Ortu: {ortu_bersih} | Alamat: {alamat_bersih}"
-                        }])
-                        df_keu_reg = pd.concat([df_keu_reg, baris_keu_reg], ignore_index=True)
-                        df_keu_reg = bersihkan_df_keuangan(df_keu_reg)
-                        df_keu_reg.to_csv(KEUANGAN_CSV_PATH, index=False)
-                        gdrive_upload_file(KEUANGAN_CSV_PATH)
-
-                        kode_akses_siswa = PASSWORD_ROLE["Siswa"]
                         riwayat_daftar = muat_pendaftaran_siswa()
                         riwayat_daftar.append({
+                            "id": now_wib_awal.strftime("%Y%m%d%H%M%S%f"),
                             "nama_lengkap": nama_bersih,
                             "kelas": kelas_baru,
                             "program_belajar": program_baru,
@@ -3142,7 +3103,7 @@ if not st.session_state.logged_in:
                             "tanggal_masuk": tgl_masuk_str,
                             "alamat": alamat_bersih,
                             "bukti_pembayaran": nama_file_bukti,
-                            "kode_akses_siswa": kode_akses_siswa,
+                            "status": "Menunggu Verifikasi",
                             "waktu_daftar_wib": now_wib_awal.strftime("%Y-%m-%d %H:%M:%S")
                         })
                         simpan_pendaftaran_siswa(riwayat_daftar)
@@ -3156,7 +3117,7 @@ if not st.session_state.logged_in:
                             "tanggal_masuk": tgl_masuk_str,
                             "alamat": alamat_bersih,
                             "bukti_pembayaran": nama_file_bukti,
-                            "kode_akses_siswa": kode_akses_siswa
+                            "status": "Menunggu Verifikasi",
                         }
                         st.session_state.buka_popup_daftar = True
                         st.rerun()
@@ -3168,7 +3129,7 @@ if not st.session_state.logged_in:
                     else:
                         info_s = st.session_state.pendaftaran_sukses
                         if st.button(
-                            f"Lihat Pop-up Kode Akses Siswa ({info_s['nama_lengkap']})",
+                            f"Lihat Status Pendaftaran ({info_s['nama_lengkap']})",
                             type="secondary",
                             width="stretch",
                             key="btn_buka_ulang_popup_daftar"
@@ -3698,6 +3659,90 @@ elif menu_aktif == "Keuangan Tutor":
 elif menu_aktif == "Daftar Diri":
     st.title("Daftar Diri — Scan Wajah Database")
     st.caption("Jenis kelas 'Tutor' ditandai sebagai tenaga pengajar dan otomatis tidak masuk ke penagihan.")
+
+    if role_aktif == "Administrator":
+        riwayat_reg_admin = muat_pendaftaran_siswa()
+        pendaftar_pending = [
+            (idx_r, r) for idx_r, r in enumerate(riwayat_reg_admin)
+            if isinstance(r, dict) and r.get("status", "Disetujui") == "Menunggu Verifikasi"
+        ]
+        if pendaftar_pending:
+            st.warning(f"Ada **{len(pendaftar_pending)} pendaftar baru** yang menunggu verifikasi persetujuan Administrator.")
+            with st.expander("Verifikasi Pendaftaran Siswa Baru", expanded=True):
+                cfg_verif = muat_cfg_keuangan()
+                for idx_r, item_r in pendaftar_pending:
+                    nama_p = item_r.get("nama_lengkap", "-")
+                    bukti_p = str(item_r.get("bukti_pembayaran", "")).strip()
+                    path_bukti_p = os.path.join(BUKTI_BAYAR_DIR, os.path.basename(bukti_p))
+                    with st.container(border=True):
+                        cv1, cv2 = st.columns([1, 2.2])
+                        with cv1:
+                            if bukti_p and os.path.exists(path_bukti_p) and os.path.splitext(path_bukti_p)[1].lower() in (".jpg", ".jpeg", ".png", ".webp"):
+                                st.image(path_bukti_p, caption="Bukti Pembayaran", width="stretch")
+                            else:
+                                st.caption(f"File: {bukti_p}")
+                        with cv2:
+                            st.markdown(f"**{nama_p}** ({item_r.get('kelas', '-')} — {item_r.get('program_belajar', '-')})")
+                            st.write(
+                                f"Ortu: **{item_r.get('nama_orang_tua', '-')}** • WA: `{item_r.get('no_wa', '-')}`\n\n"
+                                f"Tanggal Masuk: **{item_r.get('tanggal_masuk', '-')}** • Alamat: {item_r.get('alamat', '-')}"
+                            )
+                            b_ok, b_tolak = st.columns(2)
+                            with b_ok:
+                                if st.button("Setujui & Masukkan ke Database", type="primary", key=f"approve_reg_{idx_r}", width="stretch"):
+                                    # 1. Simpan ke kontak_ortu.json
+                                    kontak_db = muat_kontak_ortu()
+                                    kontak_db[nama_p] = {
+                                        "nama_anak": nama_p,
+                                        "nama_orang_tua": item_r.get("nama_orang_tua", "-"),
+                                        "kelas": item_r.get("kelas", "-"),
+                                        "program_belajar": item_r.get("program_belajar", "-"),
+                                        "jenis_kelas": "Reguler",
+                                        "no_wa": item_r.get("no_wa", ""),
+                                    }
+                                    simpan_kontak_ortu(kontak_db)
+
+                                    # 2. Simpan ke database_daftar_diri.json
+                                    db_dd_v = muat_db_daftar_diri()
+                                    if nama_p not in db_dd_v:
+                                        db_dd_v[nama_p] = {
+                                            "nama": nama_p,
+                                            "jenis_kelas": "Reguler",
+                                            "foto_path": "",
+                                        }
+                                        simpan_db_daftar_diri(db_dd_v)
+
+                                    # 3. Simpan ke rekap_keuangan.csv
+                                    df_keu_v = muat_df_keuangan_aman()
+                                    baris_keu_v = pd.DataFrame([{
+                                        "Nama Anak": nama_p,
+                                        "Bukti Pembayaran": bukti_p,
+                                        "Tanggal": item_r.get("tanggal_masuk", waktu_wib_sekarang().strftime("%Y-%m-%d")),
+                                        "Jenis Kelas": f"{item_r.get('kelas', '-')} - {item_r.get('program_belajar', '-')}",
+                                        "No WA Orang Tua": item_r.get("no_wa", ""),
+                                        "Nominal (Rp)": format_rupiah(int(cfg_verif.get("tarif_reguler", 100000))),
+                                        "Catatan": f"Pendaftaran Disetujui | Ortu: {item_r.get('nama_orang_tua', '-')} | Alamat: {item_r.get('alamat', '-')}",
+                                    }])
+                                    df_keu_v = pd.concat([df_keu_v, baris_keu_v], ignore_index=True)
+                                    df_keu_v = bersihkan_df_keuangan(df_keu_v)
+                                    df_keu_v.to_csv(KEUANGAN_CSV_PATH, index=False)
+                                    gdrive_upload_file(KEUANGAN_CSV_PATH)
+
+                                    # 4. Update status pendaftaran
+                                    riwayat_reg_admin[idx_r]["status"] = "Disetujui"
+                                    riwayat_reg_admin[idx_r]["waktu_verifikasi_wib"] = waktu_wib_sekarang().strftime("%Y-%m-%d %H:%M:%S")
+                                    simpan_pendaftaran_siswa(riwayat_reg_admin)
+
+                                    st.success(f"Pendaftaran **{nama_p}** berhasil disetujui!")
+                                    st.rerun()
+                            with b_tolak:
+                                if st.button("Tolak Pendaftaran", type="secondary", key=f"reject_reg_{idx_r}", width="stretch"):
+                                    riwayat_reg_admin[idx_r]["status"] = "Ditolak"
+                                    riwayat_reg_admin[idx_r]["waktu_verifikasi_wib"] = waktu_wib_sekarang().strftime("%Y-%m-%d %H:%M:%S")
+                                    simpan_pendaftaran_siswa(riwayat_reg_admin)
+                                    st.info(f"Pendaftaran **{nama_p}** telah ditolak.")
+                                    st.rerun()
+        st.divider()
 
     col_d1, col_d2 = st.columns([1.05, 1.25], gap="large")
     with col_d1:
